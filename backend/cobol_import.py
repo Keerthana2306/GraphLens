@@ -1,0 +1,77 @@
+"""Bounded static COBOL importer. Never executes uploaded source."""
+import re
+from pathlib import PurePosixPath
+from uuid import uuid4
+
+NAME = r'[A-Z][A-Z0-9_-]*'
+def parse(files, title):
+    workspace = uuid4().hex
+    nodes, edges, warnings = {}, {}, []
+    def node(kind, name, summary, stub=False):
+        key = workspace+':'+kind+':'+name
+        if key not in nodes or not stub:
+            nodes[key] = dict(id=key,name=name,kind=kind,summary=summary,module=title,workspace=workspace,stub=stub)
+        return key
+    def link(a,b,t,file,line):
+        edges.setdefault((a,b,t),dict(source=a,target=b,type=t,file=file,line=line))
+    mod = node('module',title,'Imported COBOL application; module grouping is by upload.')
+    units=[]
+    for f in files:
+        filename=PurePosixPath(f.name.replace('\\','/')).name
+        if not filename.lower().endswith(('.cbl','.cob','.cpy')):
+            raise ValueError('Only .cbl, .cob and .cpy files are supported.')
+        lines=[]
+        for i,line in enumerate(f.content.splitlines(),1):
+            if len(line)>6 and re.fullmatch(r'[ 0-9]{6}',line[:6]):
+                if line[6] in '*/': continue
+                if line[6]=='-': warnings.append(f'{filename}:{i}: continuation not resolved')
+                line=line[7:72]
+            line=line.split('*>',1)[0].upper()
+            lines.append((i,line))
+        code='\n'.join(x[1] for x in lines)
+        prog=re.search(r'\bPROGRAM-ID\s*\.\s*('+NAME+r')',code)
+        if filename.lower().endswith('.cpy'):
+            kind='copybook'; name=PurePosixPath(filename).stem.upper()
+        elif prog:
+            kind='program';name=prog.group(1)
+        else:
+            warnings.append(f'{filename}: no PROGRAM-ID; skipped');continue
+        key=node(kind,name,f'{kind.capitalize()} declared in {filename}.')
+        if kind=='program': link(mod,key,'CONTAINS',filename,1)
+        units.append((filename,kind,key,lines))
+    if not any(u[1]=='program' for u in units): raise ValueError('Upload at least one file with PROGRAM-ID.')
+    definitions={}
+    for filename,kind,key,lines in units:
+        for i,line in lines:
+            m=re.match(r'\s*(?:0[1-9]|[1-4][0-9]|77)\s+('+NAME+r')\s+PIC(?:TURE)?\s+([^\s.]+)',line)
+            if m and m.group(1)!='FILLER':
+                name=m.group(1)
+                field=node('field',name,f'COBOL field declared with PIC {m.group(2)} in {filename}.')
+                definitions.setdefault(name,set()).add(field)
+                if kind=='copybook': link(key,field,'DEFINES',filename,i)
+    for filename,kind,key,lines in units:
+        if kind!='program': continue
+        procedure=False
+        for i,line in lines:
+            if 'PROCEDURE DIVISION' in line: procedure=True
+            for m in re.finditer(r'\bCALL\s+["\']('+NAME+r')["\']',line):
+                link(key,node('program',m.group(1),'Referenced program; source may be missing.',True),'CALLS',filename,i)
+            if re.search(r'\bCALL\s+[^"\s\']',line): warnings.append(f'{filename}:{i}: dynamic CALL not resolved')
+            for m in re.finditer(r'\bCOPY\s+["\']?('+NAME+r')',line):
+                link(key,node('copybook',m.group(1),'Referenced copybook; source may be missing.',True),'COPIES',filename,i)
+            if procedure:
+                for name in set(re.findall(NAME,line)) & definitions.keys():
+                    for field in definitions[name]: link(key,field,'USES_FIELD',filename,i)
+        # Common embedded SQL statements, including multiline SQL blocks.
+        code='\n'.join(line for _,line in lines)
+        for sql in re.finditer(r'\bEXEC\s+SQL\b(.*?)\bEND-EXEC\b',code,re.S):
+            i=lines[code[:sql.start()].count('\n')][0]
+            for pattern,rel in [(r'\b(?:FROM|JOIN)\s+('+NAME+r')','READS'),(r'\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+('+NAME+r')','WRITES')]:
+                for m in re.finditer(pattern,sql.group(1)):
+                    link(key,node('table',m.group(1),'Table referenced by embedded SQL.'),rel,filename,i)
+    for n in list(nodes.values()):
+        if n['kind']=='program' and n['stub']: link(mod,n['id'],'CONTAINS','unresolved',0)
+    if len(nodes)>200 or len(edges)>2000: raise ValueError('Import exceeds prototype limit of 200 nodes or 2000 edges.')
+    warnings.extend(f"{n['name']}: referenced source missing" for n in nodes.values() if n['stub'])
+    warnings.append('Static subset only: fields are matched by name across files; dynamic calls, aliases, complex SQL and business rules are not inferred.')
+    return workspace,list(nodes.values()),list(edges.values()),list(dict.fromkeys(warnings))[:100]
