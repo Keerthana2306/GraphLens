@@ -165,13 +165,21 @@ def ai_json(system, payload):
         log.warning('Unknown AI_PROVIDER; using fallback')
         return None
     key = os.getenv('GEMINI_API_KEY' if provider=='gemini' else 'OPENAI_API_KEY','').strip()
-    if not key: return None
-    if time.monotonic() < _ai_retry_after or not _ai_lock.acquire(blocking=False): return None
+    if not key:
+        log.warning('AI skipped: configured provider key missing (%s)',provider)
+        return None
+    if time.monotonic() < _ai_retry_after:
+        log.warning('AI skipped: provider cooldown active')
+        return None
+    if not _ai_lock.acquire(blocking=False):
+        log.warning('AI skipped: another request is active')
+        return None
     options = {'api_key':key,'timeout':5.0,'max_retries':0}
     model = os.getenv('GEMINI_MODEL','gemini-3.8-flash') if provider=='gemini' else os.getenv('OPENAI_MODEL','gpt-4o-mini')
     try:
+        log.warning('AI request: provider=%s model=%s payload_chars=%d',provider,model,len(json.dumps(payload)))
         if provider=='gemini':
-            with genai.Client(api_key=key,http_options=types.HttpOptions(timeout=12000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
+            with genai.Client(api_key=key,http_options=types.HttpOptions(timeout=30000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
                 reply = client.models.generate_content(model=model,contents=json.dumps(payload),
                     config=types.GenerateContentConfig(system_instruction=system,response_mime_type='application/json',temperature=0))
                 value = json.loads(reply.text or '{}')
@@ -182,11 +190,11 @@ def ai_json(system, payload):
                 value = json.loads(reply.choices[0].message.content or '{}')
         if isinstance(value,dict):
             value['_provider']=provider
-            log.info('AI response received from %s',provider)
+            log.warning('AI response received from %s',provider)
             return value
     except Exception as exc:
         _ai_retry_after = time.monotonic() + 60
-        log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',None),getattr(exc,'code',None))
+        log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',getattr(exc,'code',None)),getattr(exc,'code',None))
     finally:
         _ai_lock.release()
     return None
@@ -245,10 +253,12 @@ def explain(body: ExplainRequest):
     fallback = f'[{root["name"]}] — {root["summary"]} There are {c["programs"]} programs, {c["tables"]} tables, {c["fields"]} fields and {c["rules"]} rules {perspective} this component in the retrieved graph.'
     if examples: fallback += f' Review {examples} before making changes.'
     fallback += f' Estimated change risk is {risk}; validate relevant business flows before release.'
-    result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'],'edges':g['edges']}) if body.enrich else None
+    result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'][:15],'edges':[e for e in g['edges'] if e['source'] in {n['id'] for n in g['nodes'][:15]} and e['target'] in {n['id'] for n in g['nodes'][:15]}]}) if body.enrich else None
     result = result or {}
     text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
     valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
+    if body.enrich and not valid:
+        log.warning('AI explanation rejected: response=%s nonempty=%s words=%s root_cited=%s unknown_citations=%d',bool(result),bool(isinstance(text,str) and text.strip()),len(text.split()) if isinstance(text,str) else 0,root['name'] in citations,len(citations-names))
     return {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else 'fallback'}
 
 
