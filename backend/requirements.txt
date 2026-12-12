@@ -4,3 +4,4 @@ neo4j>=5.26,<7
 openai>=1.40,<4
 python-dotenv>=1,<2
 pydantic>=2,<3
+google-genai>=1.30,<4
