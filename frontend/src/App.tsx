@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, colors, kinds, empty, merge, setWorkspace } from './api'
-import type { Graph, Node, Kind, Direction, Ask, Explanation } from './api'
+import type { Graph, Node, Kind, Direction, Ask, Explanation, Edge } from './api'
 import GraphCanvas from './components/GraphCanvas'
 import Sidebar from './components/Sidebar'
 import Inspector from './components/Inspector'
@@ -9,6 +9,7 @@ import './styles.css'
 type Frame={label:string; graph:Graph; selected?:string}
 export default function App(){
   const [workspace,setActiveWorkspace]=useState('demo')
+  const [edgeDetail,setEdgeDetail]=useState<Edge>()
   const [frames,setFrames]=useState<Frame[]>([{label:'Overview',graph:empty}])
   const [selected,setSelected]=useState<string>(),[filters,setFilters]=useState<Kind[]>(kinds)
   const [impact,setImpact]=useState<Graph>(),[direction,setDirection]=useState<Direction>()
@@ -25,7 +26,7 @@ export default function App(){
     notify('Showing top 200');const nodes=[...g.nodes].sort((a,b)=>Number(b.id===priority)-Number(a.id===priority)).slice(0,200),ids=new Set(nodes.map(n=>n.id))
     return {...g,nodes,edges:g.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}
   }
-  function clear(){++traceToken.current;setEvidence(undefined);setTarget(undefined);setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
+  function clear(){setEdgeDetail(undefined);++traceToken.current;setEvidence(undefined);setTarget(undefined);setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
   function begin(){const t=++token.current;clear();setBusy(true);setError('');return t}
   function fail(t:number,e:unknown){if(t===token.current)setError(e instanceof Error?e.message:'Something went wrong. Please retry.')}
   function finish(t:number){if(t===token.current)setBusy(false)}
@@ -105,7 +106,8 @@ export default function App(){
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       {asking&&<div className="answer-strip"><strong>Query result</strong> {asking.answer}</div>}
       {impact&&<div className="impact-strip"><strong>{impact.nodes.filter(n=>n.id!==selected).length} connected components</strong><span>{direction} · within four hops</span>{explanation&&<span className={"risk "+explanation.risk}>{explanation.risk} risk</span>}</div>}
-      <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} evidence={evidence} business={business} filters={filters} onSelect={select} onExpand={expand}/>
+      <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} evidence={evidence} business={business} filters={filters} onEdge={setEdgeDetail} onSelect={select} onExpand={expand}/>
+        {edgeDetail&&<div className="source-evidence"><div className="source-heading"><strong>Relationship evidence</strong><button onClick={()=>setEdgeDetail(undefined)} aria-label="Close evidence">×</button></div><p>{graph.nodes.find(n=>n.id===edgeDetail.source)?.name||edgeDetail.source} → {graph.nodes.find(n=>n.id===edgeDetail.target)?.name||edgeDetail.target}</p><p>{edgeDetail.type} · {edgeDetail.confidence==='explicit'?'Explicit source reference':edgeDetail.confidence==='inferred'?'Inferred relationship':edgeDetail.confidence==='unresolved'?'Unresolved dependency':'Not classified'}</p>{edgeDetail.file&&<p>{edgeDetail.file}{edgeDetail.line?' · Line '+edgeDetail.line:''}</p>}{edgeDetail.snippet?<pre>{edgeDetail.snippet}</pre>:<p className="muted">Source snippet unavailable. Older imports require re-import.</p>}<small>Static evidence, not proof of runtime behavior.</small></div>}
         {busy&&<div className="loading"><i className="spinner"/> Loading graph…</div>}
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')}>×</button></div>}
         {toast&&<div className="toast" role="status">{toast}</div>}
