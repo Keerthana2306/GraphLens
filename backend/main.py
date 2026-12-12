@@ -537,3 +537,12 @@ def enterprise_analysis():
         RETURN {source:a.id,target:b.id,type:type(r),file:r.file,line:r.line,snippet:r.snippet,confidence:r.confidence} AS edge LIMIT 10001""")
     if len(rels)>10000: raise HTTPException(422,'Workspace exceeds the 10000-relationship analytics limit.')
     return analyze(nodes,[r['edge'] for r in rels])
+
+@app.get('/api/business-rules')
+def business_rules():
+    return read("""MATCH (n:Rule:Entity) WHERE coalesce(n.workspace,'demo')=$workspace
+        OPTIONAL MATCH (n)-[r]-(q:Entity)
+        WHERE coalesce(q.workspace,'demo')=$workspace AND type(r) IN ['IMPLEMENTED_IN','APPLIES_TO']
+        WITH n,collect(DISTINCT CASE WHEN q IS NOT NULL THEN
+          {node:q{.id,.name,.kind,.summary,.module},type:type(r),file:r.file,line:r.line,snippet:r.snippet} END) AS links
+        RETURN n{.id,.name,.kind,.summary,.module} AS node,links ORDER BY n.name,n.id LIMIT 200""")
