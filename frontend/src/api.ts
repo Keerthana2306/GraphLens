@@ -4,8 +4,8 @@ export type Node = { id: string; name: string; kind: Kind; summary: string; modu
 export type Edge = { source: string; target: string; type: string; weight?: number }
 export type Counts = Record<'programs'|'tables'|'fields'|'rules', number>
 export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: Counts }
-export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'gemini'|'fallback' }
-export type Explanation = { explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'gemini'|'fallback' }
+export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'gemini'|'fallback'|'local' }
+export type Explanation = { explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'gemini'|'fallback'|'local' }
 const base = (import.meta.env.VITE_API || 'http://localhost:8000').replace(/\/$/, '')
 async function request<T>(path: string, body?: object): Promise<T> {
   let res: Response
@@ -25,7 +25,7 @@ export const api = {
   search: (q: string) => request<Graph>('search?q='+enc(q)),
   impact: (id: string, direction: Direction) => request<Graph>('impact?id='+enc(id)+'&direction='+direction+'&depth=4'),
   ask: (question: string) => request<Ask>('ask', {question}),
-  explain: (id: string, direction: Direction) => request<Explanation>('explain', {id,direction}),
+  explain: (id: string, direction: Direction, enrich = true) => request<Explanation>('explain', {id,direction,enrich}),
 }
 export const kinds: Kind[] = ['module','program','copybook','table','field','rule']
 export const colors: Record<Kind,string> = {module:'#6366f1',program:'#2589cf',copybook:'#a66de1',table:'#159a82',field:'#647caa',rule:'#d49a43'}
