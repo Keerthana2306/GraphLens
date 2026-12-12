@@ -4,8 +4,8 @@ export type Node = { id: string; name: string; kind: Kind; summary: string; modu
 export type Edge = { source: string; target: string; type: string; weight?: number }
 export type Counts = Record<'programs'|'tables'|'fields'|'rules', number>
 export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: Counts }
-export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string }
-export type Explanation = { explanation: string; risk: 'low'|'medium'|'high' }
+export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'fallback' }
+export type Explanation = { explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'fallback' }
 const base = (import.meta.env.VITE_API || 'http://localhost:8000').replace(/\/$/, '')
 async function request<T>(path: string, body?: object): Promise<T> {
   let res: Response
