@@ -1,4 +1,4 @@
-"""WARNING: replaces all nodes and relationships in the configured Neo4j database."""
+"""Refresh only GraphLens synthetic demo entities; preserve imported workspaces."""
 import os
 from collections import defaultdict
 from pathlib import Path
@@ -127,7 +127,7 @@ def seed():
             session.run('CREATE CONSTRAINT entity_id IF NOT EXISTS FOR (n:Entity) REQUIRE n.id IS UNIQUE').consume()
             session.run('CREATE FULLTEXT INDEX nameIdx IF NOT EXISTS FOR (n:Entity) ON EACH [n.name, n.summary]').consume()
             def replace(tx):
-                tx.run('MATCH (n) DETACH DELETE n').consume()
+                tx.run('MATCH (n:Entity) WHERE n.workspace IS NULL AND n.id IN $ids DETACH DELETE n', ids=[r['id'] for group in nodes.values() for r in group]).consume()
                 for label, rows in nodes.items(): tx.run(f'UNWIND $rows AS row CREATE (n:Entity:{label}) SET n = row', rows=rows).consume()
                 for typ, pairs in edges.items():
                     tx.run(f'UNWIND $rows AS row MATCH (a:Entity {{id:row[0]}}), (b:Entity {{id:row[1]}}) CREATE (a)-[:{typ}]->(b)', rows=[list(p) for p in sorted(pairs)]).consume()
