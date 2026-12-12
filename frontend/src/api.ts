@@ -26,7 +26,11 @@ export type RuleSuggestion = {id:string;text:string;source:string;reason?:string
 export type ChangeType = 'field_length'|'data_type'|'remove_program'|'business_rule'|'schema'|'replace_component'
 export type ChangeImpact = {id:string;name:string;kind:Kind;hops:number;severity:'high'|'medium'|'low';confidence:string;path:{source:string;target:string;type:string;file?:string|null;line?:number|null}[]}
 export type ChangeReport = {root:Node;change_type:ChangeType;label:string;proposal:string;risk:'high'|'medium'|'low';affected:ChangeImpact[];tests:TestCase[];guidance:string;note:string;source:string;summary:string;reason?:string}
+export type Hotspot = {node:Node;direct:number;downstream:number;dependencies:number;affected_programs:number}
+export type ProcessFlow = {root:Node;entry_candidate:boolean;graph:Graph;programs:number;calls:number;rules:number}
+export type EnterpriseAnalysis = {counts:Partial<Record<Kind,number>>;relationships:number;hotspots:Hotspot[];flows:ProcessFlow[];unresolved:number;note:string}
 export const api = {
+  enterpriseAnalysis: () => request<EnterpriseAnalysis>('enterprise-analysis'),
   whatIf: (id:string,change_type:ChangeType,proposal:string,enrich=false) => request<ChangeReport>('what-if',{id,change_type,proposal,enrich}),
   examples: () => request<string[]>('examples'),
   ruleCandidates: () => request<RuleCandidate[]>('rule-candidates'),
