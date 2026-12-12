@@ -16,9 +16,11 @@ const styles: StylesheetStyle[] = [
   {selector:'node.hop1',style:{'background-color':'#ef4444'}},{selector:'node.hop2',style:{'background-color':'#f97316'}},
   {selector:'node.hop3',style:{'background-color':'#eab308'}},{selector:'node.hop4',style:{'background-color':'#fde68a'}},
   {selector:'node.root',style:{'border-width':4,'border-color':'#fff','border-opacity':1}},
+  {selector:'edge.evidence',style:{'line-color':'#67e8f9','target-arrow-color':'#67e8f9','width':4,'label':'data(type)'}},
+  {selector:'node.evidence',style:{'border-width':3,'border-color':'#67e8f9','border-opacity':1}},
   {selector:'node.stub',style:{'border-style':'dashed'}},
 ]
-type Props = {graph:Graph; selected?:string; impact?:Graph; filters:Kind[]; onSelect:(id:string)=>void; onExpand:(id:string)=>void}
+type Props = {graph:Graph; evidence?:Graph; business?:boolean; selected?:string; impact?:Graph; filters:Kind[]; onSelect:(id:string)=>void; onExpand:(id:string)=>void}
 export default function GraphCanvas(p:Props) {
   const host=useRef<HTMLDivElement>(null), cy=useRef<Core|null>(null), layout=useRef<Layouts|null>(null)
   const callbacks=useRef(p)
@@ -37,21 +39,26 @@ export default function GraphCanvas(p:Props) {
   useEffect(()=>{
     const c=cy.current;if(!c)return
     const visible=p.graph.nodes.filter(n=>p.filters.includes(n.kind)), ids=new Set(visible.map(n=>n.id))
-    const elements:ElementDefinition[] = visible.map((n:Node)=>({data:{...n,displayLabel:n.kind==='module'?n.name+(n.count===undefined?'':'\n'+n.count+' programs'):n.kind==='rule'&&n.name.length>30?n.name.slice(0,28)+'…':n.name,color:colors[n.kind]||'#64748b',size:n.kind==='module'?116+Math.min(n.count||0,20)*3:n.kind==='field'?30:46,height:n.kind==='module'?70:n.kind==='field'?24:46},classes:n.stub?'stub':''}))
+    const elements:ElementDefinition[] = visible.map((n:Node)=>({data:{...n,displayLabel:p.business&&n.kind==='program'?n.summary.replace(/\.$/,'').slice(0,48):n.kind==='module'?n.name+(n.count===undefined?'':'\n'+n.count+' programs'):n.kind==='rule'&&n.name.length>30?n.name.slice(0,28)+'…':n.name,color:colors[n.kind]||'#64748b',size:n.kind==='module'?116+Math.min(n.count||0,20)*3:n.kind==='field'?30:46,height:n.kind==='module'?70:n.kind==='field'?24:46},classes:n.stub?'stub':''}))
     p.graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).forEach(e=>elements.push({data:{...e,id:'edge:'+edgeId(e),width:Math.min(7,1.3+(e.weight||0)*.65)}}))
     layout.current?.stop();c.batch(()=>{c.elements().remove();c.add(elements)})
     if(elements.length){layout.current=c.layout({name:'fcose',animate:true,animationDuration:450,fit:true,padding:30,randomize:true,nodeDimensionsIncludeLabels:true,idealEdgeLength:100,nodeRepulsion:6500} as cytoscape.LayoutOptions);layout.current.run()}
-  },[p.graph,p.filters])
+  },[p.graph,p.filters,p.business])
   useEffect(()=>{
     const c=cy.current;if(!c)return
-    c.elements().removeClass('dim root hop1 hop2 hop3 hop4')
+    c.elements().removeClass('dim root hop1 hop2 hop3 hop4 evidence')
     if(p.impact){const ids=new Set(p.impact.nodes.map(n=>n.id)), edges=new Set(p.impact.edges.map(edgeId))
       c.nodes().forEach(n=>{if(!ids.has(n.id()))n.addClass('dim')})
       c.edges().forEach(e=>{if(!edges.has(edgeId(e.data())))e.addClass('dim')})
       p.impact.nodes.forEach(n=>{if(n.hops)c.getElementById(n.id).addClass('hop'+Math.min(n.hops,4))})
     }
+    if(p.evidence){
+      const ns=new Set(p.evidence.nodes.map(n=>n.id)), es=new Set(p.evidence.edges.map(edgeId))
+      c.nodes().forEach(n=>{n.removeClass('dim');n.addClass(ns.has(n.id())?'evidence':'dim')})
+      c.edges().forEach(e=>{e.removeClass('dim');e.addClass(es.has(edgeId(e.data()))?'evidence':'dim')})
+    }
     if(p.selected)c.getElementById(p.selected).addClass('root')
-  },[p.graph,p.filters,p.selected,p.impact])
+  },[p.graph,p.filters,p.selected,p.impact,p.evidence,p.business])
   return <div className="canvas-wrap"><div ref={host} className="canvas"/><div className="zoom-tools">
     <button title="Zoom in" onClick={()=>{const c=cy.current;if(c)c.zoom({level:c.zoom()*1.2,renderedPosition:{x:c.width()/2,y:c.height()/2}})}}>+</button>
     <button title="Zoom out" onClick={()=>{const c=cy.current;if(c)c.zoom({level:c.zoom()/1.2,renderedPosition:{x:c.width()/2,y:c.height()/2}})}}>−</button>
