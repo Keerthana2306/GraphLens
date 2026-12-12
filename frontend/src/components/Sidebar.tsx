@@ -20,13 +20,13 @@ export default function Sidebar(p:Props){
     </div>
     <div className="section-label">AI ASSISTANT</div>
     <form onSubmit={e=>{e.preventDefault();if(question.trim())p.onAsk(question.trim())}}>
-      <label htmlFor="question">Ask in plain English</label><textarea id="question" value={question} maxLength={500} onChange={e=>setQuestion(e.target.value)} placeholder="What would happen if I changed…?" rows={4}/>
+      <label htmlFor="question">Ask in plain English</label><textarea id="question" value={question} maxLength={500} onChange={e=>setQuestion(e.target.value)} placeholder="What would happen if I changed…?" rows={3}/>
       <button className="primary" disabled={p.busy||!question.trim()}>Ask GraphLens <span>↗</span></button>
     </form>
-    <small className="muted">TRY A QUESTION</small>
+    <details className="demo-guide"><summary>Guided demo · 3 use cases</summary><p>1. Explore program callers.<br/>2. Trace business rules.<br/>3. Assess a balance change.</p></details><small className="muted">TRY A QUESTION</small>
     {examples.map(e=><button key={e} className="example" disabled={p.busy} onClick={()=>{setQuestion(e);p.onAsk(e)}}>{e} <span>↗</span></button>)}
     <div className="section-label">NODE FILTERS</div>
-    {kinds.map(k=><label className="filter" key={k}><input type="checkbox" checked={p.filters.includes(k)} onChange={()=>p.onFilter(k)}/><i style={{background:colors[k]}}/>{k}</label>)}
+    <div className="filter-grid">{kinds.map(k=><label className="filter" key={k}><input type="checkbox" checked={p.filters.includes(k)} onChange={()=>p.onFilter(k)}/><i style={{background:colors[k]}}/>{k}</label>)}</div>
     <button className="reset" onClick={()=>{search('');setQuestion('');p.onReset()}}>↺ Reset view</button>
     <footer>COBOL · CARD PROCESSING</footer>
   </aside>
