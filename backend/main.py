@@ -208,3 +208,48 @@ def explain(body: ExplainRequest):
     text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
     valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
     return {'explanation':text if valid else fallback,'risk':risk,'source':'openai' if valid else 'fallback'}
+
+
+@app.get('/api/path')
+def dependency_path(id: str, target: str, direction: Direction='down'):
+    entity(id)
+    entity(target)
+    patterns = {'up':f'(s)-[:{REL}*1..4]->(t)', 'down':f'(s)<-[:{REL}*1..4]-(t)'}
+    paths = []
+    for d in (['up','down'] if direction=='both' else [direction]):
+        rows = read('MATCH (s:Entity {id:$id}), (t:Entity {id:$target}) '
+            + 'MATCH p=shortestPath('+patterns[d]+') '
+            + 'RETURN [n IN nodes(p) | n{.id,.name,.kind,.summary,.module}] AS nodes, '
+            + '[r IN relationships(p) | {source:startNode(r).id,target:endNode(r).id,type:type(r)}] AS edges LIMIT 1',
+            id=id,target=target)
+        if rows: paths.append(rows[0])
+    if not paths: raise HTTPException(404,'No dependency path within four hops in this direction.')
+    return min(paths,key=lambda p:len(p['edges']))
+
+
+@app.post('/api/tests')
+def recommended_tests(body: ExplainRequest):
+    g = impact_result(body.id,body.direction)
+    rules = sorted((n for n in g['nodes'] if n['kind']=='rule'),key=lambda n:(n.get('hops',0),n['id']))[:12]
+    programs = sorted((n for n in g['nodes'] if n['kind']=='program'),key=lambda n:(n.get('hops',0),n['id']))
+    nodes = {n['id']:n for n in g['nodes']}
+    # Only graph-backed candidates are offered. Recommendations are not executed tests.
+    candidates = []
+    for r in rules:
+        linked = [e['target'] for e in g['edges'] if e['source']==r['id'] and e['type']=='IMPLEMENTED_IN' and e['target'] in nodes]
+        candidates.append({'id':r['id'],'title':r['name'],'scenario':'Exercise valid, invalid and boundary cases for this policy using controlled test data.','expected':r['name']+'.','components':[r['id']]+linked,'priority':'high' if r.get('hops',0)<=1 else 'medium'})
+    if not candidates:
+        for p in programs[:8]:
+            candidates.append({'id':p['id'],'title':'Regression check: '+p['name'],'scenario':'Compare representative inputs and boundary cases before and after the proposed change.','expected':'Previously supported behavior remains unchanged unless explicitly required.','components':[p['id']],'priority':'high' if p.get('hops',0)<=1 else 'medium'})
+    result = ai_json('Improve the supplied test scenarios and expected outcomes using ONLY their attached graph context. Return JSON {"tests":[{"id":"same candidate id","scenario":"specific test steps","expected":"expected behavior"}]}. Do not invent numeric thresholds, component names or verified execution results.', {'candidates':candidates,'nodes':list(nodes.values())}) if candidates else None
+    suggestions = result.get('tests',[]) if isinstance(result,dict) else []
+    used = False
+    if isinstance(suggestions,list):
+        for c in candidates:
+            for s in suggestions:
+                if not isinstance(s,dict) or s.get('id')!=c['id']: continue
+                if all(isinstance(s.get(k),str) and 0<len(s[k])<=500 for k in ('scenario','expected')):
+                    c.update(scenario=s['scenario'],expected=s['expected'])
+                    used=True
+                break
+    return {'tests':candidates,'source':'openai' if used else 'fallback','note':'Suggested scenarios only; review against actual requirements and execute in a test environment.'}
