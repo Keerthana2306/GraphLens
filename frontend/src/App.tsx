@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, colors, kinds, empty, merge } from './api'
 import type { Graph, Node, Kind, Direction, Ask, Explanation } from './api'
 import GraphCanvas from './components/GraphCanvas'
@@ -11,7 +11,7 @@ export default function App(){
   const [selected,setSelected]=useState<string>(),[filters,setFilters]=useState<Kind[]>(kinds)
   const [impact,setImpact]=useState<Graph>(),[direction,setDirection]=useState<Direction>()
   const [asking,setAsking]=useState<Ask>(),[explanation,setExplanation]=useState<Explanation>()
-  const [busy,setBusy]=useState(false),[explaining,setExplaining]=useState(false),[error,setError]=useState(''),[toast,setToast]=useState('')
+  const [busy,setBusy]=useState(true),[explaining,setExplaining]=useState(false),[error,setError]=useState(''),[toast,setToast]=useState('')
   const token=useRef(0), toastTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const frame=frames[frames.length-1], base=frame.graph
   function notify(message:string){setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3500)}
@@ -32,8 +32,8 @@ export default function App(){
     void api.overview().then(g=>{if(alive&&t===token.current)setFrames([{label:'Overview',graph:g}])}).catch(e=>{if(alive)fail(t,e)}).finally(()=>{if(alive)finish(t)})
     return()=>{alive=false;clearTimeout(toastTimer.current)}
   },[])
-  const graph=impact?merge(base,impact,selected):base
-  const visibleGraph=graph.nodes.length>200?{nodes:graph.nodes.slice(0,200),edges:graph.edges.filter(e=>graph.nodes.slice(0,200).some(n=>n.id===e.source)&&graph.nodes.slice(0,200).some(n=>n.id===e.target))}:graph
+  const graph=useMemo(()=>impact?merge(base,impact,selected):base,[base,impact,selected])
+  const visibleGraph=useMemo(()=>{if(graph.nodes.length<=200)return graph;const nodes=graph.nodes.slice(0,200),ids=new Set(nodes.map(n=>n.id));return {nodes,edges:graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}},[graph])
   const node=graph.nodes.find(n=>n.id===selected)
   function select(id:string){if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
   async function expand(id:string){
@@ -70,7 +70,7 @@ export default function App(){
   return <div className="workspace">
     <Sidebar filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
     <main className="main">
-      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><span className="status"><i/> Live workspace</span></header>
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><span className="status"><i/> Graph workspace</span></header>
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} filters={filters} onSelect={select} onExpand={expand}/>
         {busy&&<div className="loading"><i className="spinner"/> Loading graph…</div>}
