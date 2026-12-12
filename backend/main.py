@@ -247,18 +247,39 @@ def ask(body: AskRequest):
 def explain(body: ExplainRequest):
     g = impact_result(body.id,body.direction); root = next(n for n in g['nodes'] if n['id']==body.id)
     c = g['summary']; total = sum(c.values()); risk = 'high' if c['programs']>=8 or total>=20 else 'medium' if c['programs']>=3 or total>=6 else 'low'
-    names = {n['name'] for n in g['nodes']}; nearby = [n for n in g['nodes'] if n['id']!=body.id][:5]
+    nearby = [n for n in g['nodes'] if n['id']!=body.id][:5]
     examples = ', '.join(f'[{n["name"]}]' for n in nearby)
     perspective = {'down':'potentially affected by','up':'required by','both':'connected by dependencies to'}[body.direction]
     fallback = f'[{root["name"]}] — {root["summary"]} There are {c["programs"]} programs, {c["tables"]} tables, {c["fields"]} fields and {c["rules"]} rules {perspective} this component in the retrieved graph.'
     if examples: fallback += f' Review {examples} before making changes.'
     fallback += f' Estimated change risk is {risk}; validate relevant business flows before release.'
-    result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'][:15],'edges':[e for e in g['edges'] if e['source'] in {n['id'] for n in g['nodes'][:15]} and e['target'] in {n['id'] for n in g['nodes'][:15]}]}) if body.enrich else None
+    # Give the model explicit citation tokens; normalize only exact known aliases.
+    context = g['nodes'][:15]
+    if not any(n['id']==root['id'] for n in context): context = [root]+context[:14]
+    ids = {n['id'] for n in context}
+    aliases = {}
+    for n in context:
+        for alias in (n['name'],n['id']):
+            aliases.setdefault(alias.strip().casefold(),set()).add(n['name'])
+    evidence = [{'citation':'['+n['name']+']','kind':n['kind'],'summary':n['summary']} for n in context]
+    by_id = {n['id']:n['name'] for n in context}
+    links = [{'from':by_id[e['source']],'to':by_id[e['target']],'type':e['type']} for e in g['edges'] if e['source'] in ids and e['target'] in ids]
+    result = ai_json('Return JSON {"explanation":"..."} only. Write 40 to 100 words for a business user. Begin with the exact root citation supplied. Copy citation tokens from evidence verbatim, e.g. [ACCTINQ]. Use 2 to 5 relevant citations, not numbered references or IDs. Use only supplied evidence, links, counts and direction. Risk is a heuristic, not proof of failure. Do not invent facts.', {'root_citation':'['+root['name']+']','direction':body.direction,'risk':risk,'counts':c,'evidence':evidence,'links':links}) if body.enrich else None
     result = result or {}
-    text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
-    valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
+    text = result.get('explanation','')
+    if isinstance(text,str):
+        def normalize_citation(match):
+            key = match.group(1).strip().casefold()
+            choices = aliases.get(key,set())
+            return '['+next(iter(choices))+']' if len(choices)==1 else match.group(0)
+        text = re.sub(r'\[([^\[\]]+)\]',normalize_citation,text.strip())
+    citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
+    allowed = {n['name'] for n in context}
+    valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= allowed
     if body.enrich and not valid:
-        log.warning('AI explanation rejected: response=%s nonempty=%s words=%s root_cited=%s unknown_citations=%d',bool(result),bool(isinstance(text,str) and text.strip()),len(text.split()) if isinstance(text,str) else 0,root['name'] in citations,len(citations-names))
+        log.warning('AI explanation rejected: response=%s nonempty=%s words=%s root_cited=%s unknown_citations=%d',bool(result),bool(isinstance(text,str) and text.strip()),len(text.split()) if isinstance(text,str) else 0,root['name'] in citations,len(citations-allowed))
+    elif valid:
+        log.warning('AI explanation accepted: provider=%s citations=%d',result.get('_provider'),len(citations))
     return {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else 'fallback'}
 
 
