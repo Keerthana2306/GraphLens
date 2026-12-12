@@ -4,6 +4,8 @@ import os
 import re
 import time
 from threading import Lock
+from collections import OrderedDict
+from contextvars import ContextVar
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -157,21 +159,29 @@ class ExplainRequest(BaseModel):
 
 _ai_lock = Lock()
 _ai_retry_after = 0.0
+_ai_reason = ContextVar('ai_reason',default='')
+_explanation_cache = OrderedDict()
+_cache_lock = Lock()
 
 def ai_json(system, payload):
     global _ai_retry_after
+    _ai_reason.set('')
     provider = os.getenv('AI_PROVIDER','openai').strip().lower()
     if provider not in ('gemini','openai'):
+        _ai_reason.set('Unknown AI provider')
         log.warning('Unknown AI_PROVIDER; using fallback')
         return None
     key = os.getenv('GEMINI_API_KEY' if provider=='gemini' else 'OPENAI_API_KEY','').strip()
     if not key:
+        _ai_reason.set('Provider key missing')
         log.warning('AI skipped: configured provider key missing (%s)',provider)
         return None
     if time.monotonic() < _ai_retry_after:
+        _ai_reason.set('Provider cooldown active; retry after one minute')
         log.warning('AI skipped: provider cooldown active')
         return None
     if not _ai_lock.acquire(blocking=False):
+        _ai_reason.set('Another AI request is active; retry shortly')
         log.warning('AI skipped: another request is active')
         return None
     options = {'api_key':key,'timeout':5.0,'max_retries':0}
@@ -193,6 +203,7 @@ def ai_json(system, payload):
             log.warning('AI response received from %s',provider)
             return value
     except Exception as exc:
+        _ai_reason.set('Provider request failed: '+type(exc).__name__)
         _ai_retry_after = time.monotonic() + 60
         log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',getattr(exc,'code',None)),getattr(exc,'code',None))
     finally:
@@ -264,6 +275,13 @@ def explain(body: ExplainRequest):
     evidence = [{'citation':'['+n['name']+']','kind':n['kind'],'summary':n['summary']} for n in context]
     by_id = {n['id']:n['name'] for n in context}
     links = [{'from':by_id[e['source']],'to':by_id[e['target']],'type':e['type']} for e in g['edges'] if e['source'] in ids and e['target'] in ids]
+    cache_key = json.dumps([os.getenv('AI_PROVIDER'),os.getenv('GEMINI_MODEL'),os.getenv('OPENAI_MODEL'),body.id,body.direction,g],sort_keys=True)
+    with _cache_lock:
+        cached = _explanation_cache.get(cache_key)
+        if cached is not None:
+            _explanation_cache.move_to_end(cache_key)
+            return {**cached,'cached':True}
+    _ai_reason.set('')
     result = ai_json('Return JSON {"explanation":"..."} only. Write 40 to 100 words for a business user. Begin with the exact root citation supplied. Copy citation tokens from evidence verbatim, e.g. [ACCTINQ]. Use 2 to 5 relevant citations, not numbered references or IDs. Use only supplied evidence, links, counts and direction. Risk is a heuristic, not proof of failure. Do not invent facts.', {'root_citation':'['+root['name']+']','direction':body.direction,'risk':risk,'counts':c,'evidence':evidence,'links':links}) if body.enrich else None
     result = result or {}
     text = result.get('explanation','')
@@ -280,7 +298,15 @@ def explain(body: ExplainRequest):
         log.warning('AI explanation rejected: response=%s nonempty=%s words=%s root_cited=%s unknown_citations=%d',bool(result),bool(isinstance(text,str) and text.strip()),len(text.split()) if isinstance(text,str) else 0,root['name'] in citations,len(citations-allowed))
     elif valid:
         log.warning('AI explanation accepted: provider=%s citations=%d',result.get('_provider'),len(citations))
-    return {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else 'fallback'}
+    response = {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else ('fallback' if body.enrich else 'local')}
+    if valid:
+        with _cache_lock:
+            _explanation_cache[cache_key] = response
+            _explanation_cache.move_to_end(cache_key)
+            while len(_explanation_cache)>128: _explanation_cache.popitem(last=False)
+    elif body.enrich:
+        response['reason'] = _ai_reason.get() or 'AI response did not pass evidence validation'
+    return response
 
 
 @app.get('/api/path')
