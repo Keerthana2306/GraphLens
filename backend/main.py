@@ -151,17 +151,28 @@ class ExplainRequest(BaseModel):
     direction: Direction = 'down'
 
 def ai_json(system, payload):
-    key = os.getenv('OPENAI_API_KEY','').strip()
+    provider = os.getenv('AI_PROVIDER','openai').strip().lower()
+    if provider not in ('gemini','openai'):
+        log.warning('Unknown AI_PROVIDER; using fallback')
+        return None
+    key = os.getenv('GEMINI_API_KEY' if provider=='gemini' else 'OPENAI_API_KEY','').strip()
     if not key: return None
+    options = {'api_key':key,'timeout':20,'max_retries':0}
+    if provider=='gemini':
+        options['base_url']='https://generativelanguage.googleapis.com/v1beta/openai/'
+    model = os.getenv('GEMINI_MODEL','gemini-3.8-flash') if provider=='gemini' else os.getenv('OPENAI_MODEL','gpt-4o-mini')
     try:
-        with OpenAI(api_key=key,timeout=8,max_retries=0) as client:
-            reply = client.chat.completions.create(model='gpt-4o-mini',response_format={'type':'json_object'},temperature=0,
+        with OpenAI(**options) as client:
+            reply = client.chat.completions.create(model=model,response_format={'type':'json_object'},temperature=0,
                 messages=[{'role':'system','content':system},{'role':'user','content':json.dumps(payload)}])
             value = json.loads(reply.choices[0].message.content or '{}')
-            return value if isinstance(value,dict) else None
+            if isinstance(value,dict):
+                value['_provider']=provider
+                return value
     except Exception as exc:
-        log.warning('AI unavailable; using fallback (%s)',type(exc).__name__)
-        return None
+        log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',None),getattr(exc,'code',None))
+    return None
+
 
 def fallback_intent(question):
     q = question.lower()
@@ -192,7 +203,7 @@ def ask(body: AskRequest):
     elif intent=='dependents_of': answer = f'{max(n,0)} graph components directly depend on {name}.'
     else: answer = f'Changing {name} could impact {max(n,0)} connected components within four dependency hops.'
     return {'intent':intent,'entity':target,'cypher':cypher,**g,'answer':answer,
-            'source':'openai' if parsed.get('intent') == intent and isinstance(extracted,str) and extracted.strip() and candidates(extracted[:200]) else 'fallback'}
+            'source':parsed.get('_provider','fallback') if parsed.get('intent') == intent and isinstance(extracted,str) and extracted.strip() and candidates(extracted[:200]) else 'fallback'}
 
 @app.post('/api/explain')
 def explain(body: ExplainRequest):
@@ -207,7 +218,7 @@ def explain(body: ExplainRequest):
     result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'],'edges':g['edges']}) or {}
     text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
     valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
-    return {'explanation':text if valid else fallback,'risk':risk,'source':'openai' if valid else 'fallback'}
+    return {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else 'fallback'}
 
 
 @app.get('/api/path')
@@ -252,4 +263,4 @@ def recommended_tests(body: ExplainRequest):
                     c.update(scenario=s['scenario'],expected=s['expected'])
                     used=True
                 break
-    return {'tests':candidates,'source':'openai' if used else 'fallback','note':'Suggested scenarios only; review against actual requirements and execute in a test environment.'}
+    return {'tests':candidates,'source':result.get('_provider','fallback') if used else 'fallback','note':'Suggested scenarios only; review against actual requirements and execute in a test environment.'}
