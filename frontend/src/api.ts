@@ -1,0 +1,37 @@
+export type Kind = 'module' | 'program' | 'copybook' | 'table' | 'field' | 'rule'
+export type Direction = 'up' | 'down' | 'both'
+export type Node = { id: string; name: string; kind: Kind; summary: string; module?: string | null; count?: number; hops?: number; stub?: boolean }
+export type Edge = { source: string; target: string; type: string; weight?: number }
+export type Counts = Record<'programs'|'tables'|'fields'|'rules', number>
+export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: Counts }
+export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string }
+export type Explanation = { explanation: string; risk: 'low'|'medium'|'high' }
+const base = (import.meta.env.VITE_API || 'http://localhost:8000').replace(/\/$/, '')
+async function request<T>(path: string, body?: object): Promise<T> {
+  let res: Response
+  try { res = await fetch(base + '/api/' + path, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : undefined) }
+  catch { throw new Error('Cannot reach GraphLens API. Check that FastAPI is running on port 8000.') }
+  if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed (' + res.status + '). Please try again.') }
+  return res.json()
+}
+const enc = encodeURIComponent
+export const api = {
+  overview: () => request<Graph>('overview'),
+  expand: (id: string) => request<Graph>('expand?id='+enc(id)),
+  search: (q: string) => request<Graph>('search?q='+enc(q)),
+  impact: (id: string, direction: Direction) => request<Graph>('impact?id='+enc(id)+'&direction='+direction+'&depth=4'),
+  ask: (question: string) => request<Ask>('ask', {question}),
+  explain: (id: string, direction: Direction) => request<Explanation>('explain', {id,direction}),
+}
+export const kinds: Kind[] = ['module','program','copybook','table','field','rule']
+export const colors: Record<Kind,string> = {module:'#6366f1',program:'#2589cf',copybook:'#a66de1',table:'#159a82',field:'#647caa',rule:'#d49a43'}
+export const empty: Graph = {nodes:[],edges:[]}
+export function edgeId(e: Edge) { return JSON.stringify([e.source,e.type,e.target]) }
+export function merge(a: Graph, b: Graph, priority?: string): Graph {
+  const nodes = new Map(a.nodes.map(n=>[n.id,n]))
+  b.nodes.forEach(n=>nodes.set(n.id,{...nodes.get(n.id),...n}))
+  const list = [...nodes.values()]
+  if (priority) list.sort((x,y)=>Number(y.id===priority)-Number(x.id===priority))
+  const edges = new Map([...a.edges,...b.edges].map(e=>[edgeId(e),e]))
+  return {nodes:list,edges:[...edges.values()]}
+}
