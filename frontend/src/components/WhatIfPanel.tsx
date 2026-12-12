@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {api} from '../api'
+import {downloadAssessment} from '../report'
 import type {Node,ChangeType,ChangeReport,Kind} from '../api'
 const options:{value:ChangeType;label:string;kinds:Kind[];example:string}[]=[
  {value:'field_length',label:'Change field length',kinds:['field'],example:'Increase the field from 8 to 12 digits'},
@@ -26,7 +27,7 @@ export default function WhatIfPanel({root,disabled,onShowImpact}:{root:Node;disa
  <button className="primary" disabled={loading||!proposal.trim()} onClick={()=>void run()}>{loading?'Analyzing…':'Assess change'}</button>
  {error&&<p role="alert">{error}</p>}
  {report&&<><div className="insight"><div className="source-heading"><strong>Estimated change risk</strong><span className={'risk '+report.risk}>{report.risk}</span></div><p>{report.affected.length} potentially affected components · four-hop search</p><p>{report.summary}</p><small>{report.source==='gemini'?'Gemini interpretation':report.source==='openai'?'OpenAI interpretation':'Deterministic graph assessment'}</small>{report.reason&&<p className="muted">{report.reason}</p>}</div>
- <div className="source-heading"><button disabled={loading} onClick={()=>void run(true)}>Enhance with AI</button><button disabled={loading} onClick={()=>{setOpen(false);onShowImpact()}}>Show impact graph</button></div>
+ <div className="source-heading"><button disabled={loading} onClick={()=>void run(true)}>Enhance with AI</button><button disabled={loading} onClick={()=>downloadAssessment(report)}>Download report</button><button disabled={loading} onClick={()=>{setOpen(false);onShowImpact()}}>Show impact graph</button></div>
  <h3>Affected components and evidence</h3>
  {!report.affected.length&&<p>No downstream dependencies found in the retrieved graph. This does not guarantee safety.</p>}
  {report.affected.map(n=><details className="rule-review-card" key={n.id}><summary>{n.name} · {n.hops} hops · {n.severity} priority</summary><p>Evidence classification: {n.confidence}</p>{n.path.map((e,i)=><p key={i}>{e.source} → {e.target} ({e.type}){e.file?' · '+e.file+(e.line?':'+e.line:''):''}</p>)}</details>)}
