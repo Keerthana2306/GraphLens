@@ -29,7 +29,9 @@ export type ChangeReport = {root:Node;change_type:ChangeType;label:string;propos
 export type Hotspot = {node:Node;direct:number;downstream:number;dependencies:number;affected_programs:number}
 export type ProcessFlow = {root:Node;entry_candidate:boolean;graph:Graph;programs:number;calls:number;rules:number}
 export type EnterpriseAnalysis = {counts:Partial<Record<Kind,number>>;relationships:number;hotspots:Hotspot[];flows:ProcessFlow[];unresolved:number;note:string}
+export type BusinessRule = {node:Node;links:{node:Node;type:string;file?:string|null;line?:number|null;snippet?:string|null}[]}
 export const api = {
+  businessRules: () => request<BusinessRule[]>('business-rules'),
   enterpriseAnalysis: () => request<EnterpriseAnalysis>('enterprise-analysis'),
   whatIf: (id:string,change_type:ChangeType,proposal:string,enrich=false) => request<ChangeReport>('what-if',{id,change_type,proposal,enrich}),
   examples: () => request<string[]>('examples'),
