@@ -21,7 +21,13 @@ async function request<T>(path: string, body?: object): Promise<T> {
 const enc = encodeURIComponent
 export type TestCase = {id:string;title:string;scenario:string;expected:string;components:string[];priority:string}
 export type TestPlan = {tests:TestCase[];source:string;note:string}
+export type RuleCandidate = {id:string;program_id:string;program:string;file:string;line:number;snippet:string;fields:string[];status:'pending'|'approved'|'rejected';text:string}
+export type RuleSuggestion = {id:string;text:string;source:string}
 export const api = {
+  examples: () => request<string[]>('examples'),
+  ruleCandidates: () => request<RuleCandidate[]>('rule-candidates'),
+  ruleSuggestions: (ids:string[]) => request<{rules:RuleSuggestion[]}>('rule-suggestions',{ids}),
+  reviewRule: (id:string,decision:'approved'|'rejected',text:string) => request<{status:string;rule_id:string|null}>('rule-review',{id,decision,text}),
   workspaces: () => request<Workspace[]>('workspaces'),
   importApplication: (title:string,files:{name:string;content:string}[]) => request<ImportResult>('import',{title,files}),
   path: (id:string,target:string,direction:Direction) => request<Graph>('path?id='+enc(id)+'&target='+enc(target)+'&direction='+direction),
