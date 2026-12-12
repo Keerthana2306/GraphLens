@@ -1,7 +1,7 @@
 export type Kind = 'module' | 'program' | 'copybook' | 'table' | 'field' | 'rule'
 export type Direction = 'up' | 'down' | 'both'
 export type Node = { id: string; name: string; kind: Kind; summary: string; module?: string | null; count?: number; hops?: number; stub?: boolean }
-export type Edge = { source: string; target: string; type: string; weight?: number }
+export type Edge = { source: string; target: string; type: string; weight?: number; file?:string|null; line?:number|null; snippet?:string|null; confidence?:'explicit'|'inferred'|'unresolved'|null }
 export type Counts = Record<'programs'|'tables'|'fields'|'rules', number>
 export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: Counts }
 export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'gemini'|'fallback'|'local' }
