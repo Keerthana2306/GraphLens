@@ -14,6 +14,7 @@ export default function App(){
   const [busy,setBusy]=useState(true),[explaining,setExplaining]=useState(false),[error,setError]=useState(''),[toast,setToast]=useState('')
   const [full,setFull]=useState(false),[business,setBusiness]=useState(false)
   const [evidence,setEvidence]=useState<Graph>(),[target,setTarget]=useState<string>()
+  const traceToken=useRef(0)
   const token=useRef(0), toastTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const frame=frames[frames.length-1], base=frame.graph
   function notify(message:string){setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3500)}
@@ -22,7 +23,7 @@ export default function App(){
     notify('Showing top 200');const nodes=[...g.nodes].sort((a,b)=>Number(b.id===priority)-Number(a.id===priority)).slice(0,200),ids=new Set(nodes.map(n=>n.id))
     return {...g,nodes,edges:g.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}
   }
-  function clear(){setEvidence(undefined);setTarget(undefined);setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
+  function clear(){++traceToken.current;setEvidence(undefined);setTarget(undefined);setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
   function begin(){const t=++token.current;clear();setBusy(true);setError('');return t}
   function fail(t:number,e:unknown){if(t===token.current)setError(e instanceof Error?e.message:'Something went wrong. Please retry.')}
   function finish(t:number){if(t===token.current)setBusy(false)}
@@ -37,7 +38,7 @@ export default function App(){
   const graph=useMemo(()=>impact?merge(base,impact,selected):base,[base,impact,selected])
   const visibleGraph=useMemo(()=>{if(graph.nodes.length<=200)return graph;const nodes=graph.nodes.slice(0,200),ids=new Set(nodes.map(n=>n.id));return {nodes,edges:graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}},[graph])
   const node=graph.nodes.find(n=>n.id===selected)
-  function select(id:string){if(impact&&selected){setEvidence(undefined);setTarget(id===selected?undefined:id);return}if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
+  function select(id:string){if(impact&&selected){++traceToken.current;setEvidence(undefined);setTarget(id!==selected&&impact.nodes.some(n=>n.id===id)?id:undefined);return}if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
   async function expand(id:string){
     if(busy)return
     const n=graph.nodes.find(x=>x.id===id);if(!n||!['module','program','copybook','table'].includes(n.kind))return
@@ -72,8 +73,8 @@ export default function App(){
   }
   async function trace(id:string){
     if(!selected||!direction)return
-    const t=token.current;setError('');setEvidence(undefined);setTarget(id)
-    try{const g=await api.path(selected,id,direction);if(t===token.current){setFilters(kinds);setEvidence(g)}}catch(e){fail(t,e)}
+    const t=token.current, r=++traceToken.current;setError('');setEvidence(undefined);setTarget(id)
+    try{const g=await api.path(selected,id,direction);if(t===token.current&&r===traceToken.current){setFilters(kinds);setEvidence(g)}}catch(e){if(r===traceToken.current)fail(t,e)}
   }
   function clearImpact(){++token.current;setBusy(false);clear();setError('')}
   return <div className={full?"workspace fullscreen":"workspace"}>
@@ -91,6 +92,6 @@ export default function App(){
       </div>
       <div className="legend">{impact?<><span>Impact distance</span>{['#ef4444','#f97316','#eab308','#fde68a'].map((c,i)=><span key={c}><i style={{background:c}}/>Hop {i+1}</span>)}</>:kinds.map(k=><span key={k}><i style={{background:colors[k]}}/>{k}</span>)}</div>
     </main>
-    <Inspector key={selected||'none'} business={business} impact={impact} evidence={evidence} target={target} onTrace={trace} onClearTrace={()=>{setEvidence(undefined);setTarget(undefined)}} node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
+    <Inspector key={selected||'none'} business={business} impact={impact} evidence={evidence} target={target} onTrace={trace} onClearTrace={()=>{++traceToken.current;setEvidence(undefined);setTarget(undefined)}} node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
   </div>
 }
