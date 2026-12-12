@@ -60,7 +60,7 @@ def read(cypher, **params):
         raise HTTPException(503, 'Cannot reach Neo4j. Start Docker and the neo container, and check .env.') from exc
     except Neo4jError as exc:
         log.error('Neo4j query failed: %s', exc.code)
-        raise HTTPException(503 if 'Index' in str(exc.code) else 500, 'Neo4j query failed; run seed.py and check the server logs.') from exc
+        raise HTTPException(503 if 'Index' in str(exc.code) else 500, 'Neo4j query failed; check server logs and database configuration.') from exc
 
 def graph(cypher, **params):
     rows = read(cypher, **params)
