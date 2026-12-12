@@ -5,6 +5,7 @@ import GraphCanvas from './components/GraphCanvas'
 import Sidebar from './components/Sidebar'
 import Inspector from './components/Inspector'
 import ImportPanel from './components/ImportPanel'
+import RulePanel from './components/RulePanel'
 import './styles.css'
 type Frame={label:string; graph:Graph; selected?:string}
 export default function App(){
@@ -100,9 +101,9 @@ export default function App(){
   }
   function clearImpact(){++token.current;setBusy(false);clear();setError('')}
   return <div className={full?"workspace fullscreen":"workspace"}>
-    <Sidebar key={workspace} filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
+    <Sidebar key={workspace} workspace={workspace} filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
     <main className="main">
-      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><ImportPanel active={workspace} onSwitch={switchWorkspace} busy={busy}/><button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><ImportPanel active={workspace} onSwitch={switchWorkspace} busy={busy}/>{workspace!=='demo'&&<RulePanel key={workspace} disabled={busy} onApproved={()=>{reset();notify('Reviewed rule added to graph')}}/>}<button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       {asking&&<div className="answer-strip"><strong>Query result</strong> {asking.answer}</div>}
       {impact&&<div className="impact-strip"><strong>{impact.nodes.filter(n=>n.id!==selected).length} connected components</strong><span>{direction} · within four hops</span>{explanation&&<span className={"risk "+explanation.risk}>{explanation.risk} risk</span>}</div>}
