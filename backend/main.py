@@ -2,6 +2,8 @@ import json
 import logging
 import os
 import re
+import time
+from threading import Lock
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -121,8 +123,8 @@ def search(q: str = Query(min_length=1,max_length=200)):
 # BOTH is the union of pure upstream and downstream paths, not mixed zigzags.
 def impact_query(direction, depth):
     patterns = {'up':f'(s)-[:{REL}*0..{depth}]->(n)', 'down':f'(s)<-[:{REL}*0..{depth}]-(n)'}
-    branches = [f'WITH s MATCH p={patterns[d]} RETURN n,length(p) AS distance' for d in (['up','down'] if direction=='both' else [direction])]
-    return 'MATCH (s:Entity {id:$id}) CALL { '+' UNION ALL '.join(branches)+' }\nWITH n,min(distance) AS hops ORDER BY hops,n.id LIMIT 150\nWITH n{.id,.name,.kind,.summary,.module,hops:hops} AS node'+FINISH
+    branches = [f'MATCH p={patterns[d]} RETURN n,length(p) AS distance' for d in (['up','down'] if direction=='both' else [direction])]
+    return 'MATCH (s:Entity {id:$id}) CALL (s) { '+' UNION ALL '.join(branches)+' }\nWITH n,min(distance) AS hops ORDER BY hops,n.id LIMIT 150\nWITH n{.id,.name,.kind,.summary,.module,hops:hops} AS node'+FINISH
 
 def counts(g, root):
     return {k+'s':sum(n['kind']==k and n['id']!=root for n in g['nodes']) for k in ['program','table','field','rule']}
@@ -147,17 +149,23 @@ ORDER BY hops,n.id LIMIT 150 WITH n{.id,.name,.kind,.summary,.module,hops:hops} 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1,max_length=500)
 class ExplainRequest(BaseModel):
+    enrich: bool = True
     id: str = Field(min_length=1,max_length=200)
     direction: Direction = 'down'
 
+_ai_lock = Lock()
+_ai_retry_after = 0.0
+
 def ai_json(system, payload):
+    global _ai_retry_after
     provider = os.getenv('AI_PROVIDER','openai').strip().lower()
     if provider not in ('gemini','openai'):
         log.warning('Unknown AI_PROVIDER; using fallback')
         return None
     key = os.getenv('GEMINI_API_KEY' if provider=='gemini' else 'OPENAI_API_KEY','').strip()
     if not key: return None
-    options = {'api_key':key,'timeout':20,'max_retries':0}
+    if time.monotonic() < _ai_retry_after or not _ai_lock.acquire(blocking=False): return None
+    options = {'api_key':key,'timeout':5.0,'max_retries':0}
     if provider=='gemini':
         options['base_url']='https://generativelanguage.googleapis.com/v1beta/openai/'
     model = os.getenv('GEMINI_MODEL','gemini-3.8-flash') if provider=='gemini' else os.getenv('OPENAI_MODEL','gpt-4o-mini')
@@ -170,7 +178,10 @@ def ai_json(system, payload):
                 value['_provider']=provider
                 return value
     except Exception as exc:
+        _ai_retry_after = time.monotonic() + 60
         log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',None),getattr(exc,'code',None))
+    finally:
+        _ai_lock.release()
     return None
 
 
@@ -187,12 +198,24 @@ def fallback_intent(question):
 def ask(body: AskRequest):
     question = body.question.strip()
     if not question: raise HTTPException(422,'Enter a question.')
-    parsed = ai_json('Classify a knowledge graph question. Return only JSON with intent and entity (the exact component name, not Cypher). Allowed intents: dependents_of (what depends on X), dependencies_of (what X depends on), rules_for, impact_of (change risk), find. Never invent an entity.', {'question':question}) or {}
-    intent = parsed.get('intent')
-    if not isinstance(intent,str) or intent not in INTENTS: intent = fallback_intent(question)
-    extracted = parsed.get('entity')
-    matches = candidates(extracted[:200]) if isinstance(extracted,str) and extracted.strip() else []
-    if not matches: matches = candidates(question)
+    local = candidates(question)
+    intent = fallback_intent(question)
+    normalized = ' '.join(re.findall(r'[\w]+',question.upper()))
+    exact = [n for n in local if ' '+ ' '.join(re.findall(r'[\w]+',n['name'].upper()))+' ' in ' '+normalized+' ']
+    # Named, unambiguous questions with recognized intents never wait for the AI.
+    explicit = re.search(r'\b(find|locate|search)\b',question.lower())
+    if len(exact)==1 and (intent!='find' or explicit or normalized==' '.join(re.findall(r'[\w]+',exact[0]['name'].upper()))):
+        matches = exact
+        source = 'local'
+    else:
+        parsed = ai_json('Classify a knowledge graph question. Return only JSON with intent and entity (the exact component name, not Cypher). Allowed intents: dependents_of (what depends on X), dependencies_of (what X depends on), rules_for, impact_of (change risk), find. Never invent an entity.', {'question':question}) or {}
+        detected = parsed.get('intent')
+        extracted = parsed.get('entity')
+        resolved = candidates(extracted[:200]) if isinstance(extracted,str) and extracted.strip() else []
+        if isinstance(detected,str) and detected in INTENTS and resolved:
+            intent, matches, source = detected, resolved, parsed.get('_provider','fallback')
+        else:
+            matches, source = local, 'fallback'
     if not matches: raise HTTPException(404,'No matching component. Try ACCTINQ, CUST-BALANCE, or Card.')
     target = matches[0]; cypher = ASK_QUERIES[intent]
     g = graph(cypher,id=target['id'])
@@ -203,7 +226,7 @@ def ask(body: AskRequest):
     elif intent=='dependents_of': answer = f'{max(n,0)} graph components directly depend on {name}.'
     else: answer = f'Changing {name} could impact {max(n,0)} connected components within four dependency hops.'
     return {'intent':intent,'entity':target,'cypher':cypher,**g,'answer':answer,
-            'source':parsed.get('_provider','fallback') if parsed.get('intent') == intent and isinstance(extracted,str) and extracted.strip() and candidates(extracted[:200]) else 'fallback'}
+            'source':source}
 
 @app.post('/api/explain')
 def explain(body: ExplainRequest):
@@ -215,7 +238,8 @@ def explain(body: ExplainRequest):
     fallback = f'[{root["name"]}] — {root["summary"]} There are {c["programs"]} programs, {c["tables"]} tables, {c["fields"]} fields and {c["rules"]} rules {perspective} this component in the retrieved graph.'
     if examples: fallback += f' Review {examples} before making changes.'
     fallback += f' Estimated change risk is {risk}; validate relevant business flows before release.'
-    result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'],'edges':g['edges']}) or {}
+    result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'],'edges':g['edges']}) if body.enrich else None
+    result = result or {}
     text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
     valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
     return {'explanation':text if valid else fallback,'risk':risk,'source':result.get('_provider','fallback') if valid else 'fallback'}
