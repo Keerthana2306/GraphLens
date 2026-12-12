@@ -7,9 +7,9 @@ import type { Graph, Kind, Node } from '../api'
 cytoscape.use(fcose)
 const shapes = {module:'round-rectangle',program:'ellipse',copybook:'diamond',table:'barrel',field:'ellipse',rule:'hexagon'} as const
 const styles: StylesheetStyle[] = [
-  {selector:'node',style:{'background-color':'data(color)','shape':'ellipse','width':'data(size)','height':'data(height)','label':'data(name)','color':'#e2e8f0','font-size':11,'font-weight':600,'text-valign':'bottom','text-margin-y':7,'text-wrap':'wrap','text-max-width':145,'text-outline-color':'#0b1120','text-outline-width':2,'border-width':1,'border-color':'#94a3b8','border-opacity':.35}},
+  {selector:'node',style:{'background-color':'data(color)','shape':'ellipse','width':'data(size)','height':'data(height)','label':'data(name)','color':'#e2e8f0','font-size':11,'font-weight':600,'text-valign':'bottom','text-margin-y':7,'text-wrap':'wrap','text-max-width':'145px','text-outline-color':'#0b1120','text-outline-width':2,'border-width':1,'border-color':'#94a3b8','border-opacity':.35}},
   ...Object.entries(shapes).map(([k,shape])=>({selector:'node[kind = "'+k+'"]',style:{shape}})),
-  {selector:'edge',style:{'width':'data(width)','line-color':'#52627b','target-arrow-color':'#52627b','target-arrow-shape':'triangle','curve-style':'bezier','arrow-scale':.8,'font-size':9,'color':'#e2e8f0','text-background-color':'#111827','text-background-opacity':1,'text-background-padding':3}},
+  {selector:'edge',style:{'width':'data(width)','line-color':'#52627b','target-arrow-color':'#52627b','target-arrow-shape':'triangle','curve-style':'bezier','arrow-scale':.8,'font-size':9,'color':'#e2e8f0','text-background-color':'#111827','text-background-opacity':1,'text-background-padding':'3px'}},
   {selector:'edge.hover',style:{label:'data(type)','line-color':'#a5b4fc','target-arrow-color':'#a5b4fc'}},
   {selector:'.dim',style:{opacity:.15}},
   {selector:'node.hop1',style:{'background-color':'#ef4444'}},{selector:'node.hop2',style:{'background-color':'#f97316'}},
