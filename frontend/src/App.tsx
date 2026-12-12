@@ -6,6 +6,7 @@ import Sidebar from './components/Sidebar'
 import Inspector from './components/Inspector'
 import ImportPanel from './components/ImportPanel'
 import RulePanel from './components/RulePanel'
+import EnterprisePanel from './components/EnterprisePanel'
 import './styles.css'
 type Frame={label:string; graph:Graph; selected?:string}
 export default function App(){
@@ -58,6 +59,7 @@ export default function App(){
     ++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFilters(kinds);setSelected(n.id)
     if(!base.nodes.some(x=>x.id===n.id))setFrames(f=>[...f,{label:n.name,graph:cap(merge(base,{nodes:[n],edges:[]}),n.id),selected:n.id}])
   }
+  function showFlow(g:Graph,root:Node){++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFilters(kinds);setSelected(root.id);setFrames(f=>[f[0],{label:'Process · '+root.name,graph:cap(g,root.id),selected:root.id}])}
   function collapse(i:number){++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFrames(f=>f.slice(0,i+1));setSelected(frames[i].selected)}
   async function explainFast(id:string,d:Direction,t:number){
     try{
@@ -103,7 +105,7 @@ export default function App(){
   return <div className={full?"workspace fullscreen":"workspace"}>
     <Sidebar key={workspace} workspace={workspace} filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
     <main className="main">
-      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><ImportPanel active={workspace} onSwitch={switchWorkspace} busy={busy}/>{workspace!=='demo'&&<RulePanel key={workspace} disabled={busy} onApproved={()=>{reset();notify('Reviewed rule added to graph')}}/>}<button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><ImportPanel active={workspace} onSwitch={switchWorkspace} busy={busy}/>{workspace!=='demo'&&<RulePanel key={workspace} disabled={busy} onApproved={()=>{reset();notify('Reviewed rule added to graph')}}/>}<EnterprisePanel key={workspace} disabled={busy} onFocus={focus} onFlow={showFlow}/><button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       {asking&&<div className="answer-strip"><strong>Query result</strong> {asking.answer}</div>}
       {impact&&<div className="impact-strip"><strong>{impact.nodes.filter(n=>n.id!==selected).length} connected components</strong><span>{direction} · within four hops</span>{explanation&&<span className={"risk "+explanation.risk}>{explanation.risk} risk</span>}</div>}
