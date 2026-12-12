@@ -76,7 +76,7 @@ WITH collect(node) AS ns
 WITH ns, [x IN ns | x.id] AS ids
 OPTIONAL MATCH (a:Entity)-[r]->(b:Entity) WHERE a.id IN ids AND b.id IN ids
 RETURN ns AS nodes, collect(DISTINCT CASE WHEN r IS NOT NULL THEN
- {source:a.id,target:b.id,type:type(r)} END) AS edges LIMIT 1'''
+ {source:a.id,target:b.id,type:type(r),file:r.file,line:r.line,snippet:r.snippet,confidence:r.confidence} END) AS edges LIMIT 1'''
 
 @app.get('/api/overview')
 def overview():
@@ -100,7 +100,7 @@ WITH members,collect(n{.id,.name,.kind,.summary,.module,stub:NOT n IN members}) 
 WITH members,ns,[x IN ns | x.id] AS ids
 OPTIONAL MATCH (a:Program)-[r:CALLS]->(b:Program)
 WHERE a.id IN ids AND b.id IN ids AND (a IN members OR b IN members)
-RETURN ns AS nodes,collect(DISTINCT CASE WHEN r IS NOT NULL THEN {source:a.id,target:b.id,type:type(r)} END) AS edges LIMIT 1'''
+RETURN ns AS nodes,collect(DISTINCT CASE WHEN r IS NOT NULL THEN {source:a.id,target:b.id,type:type(r),file:r.file,line:r.line,snippet:r.snippet,confidence:r.confidence} END) AS edges LIMIT 1'''
 
 @app.get('/api/expand')
 def expand(id: str):
@@ -334,7 +334,7 @@ def dependency_path(id: str, target: str, direction: Direction='down'):
         rows = read('MATCH (s:Entity {id:$id}), (t:Entity {id:$target}) '
             + 'MATCH p=shortestPath('+patterns[d]+') '
             + 'RETURN [n IN nodes(p) | n{.id,.name,.kind,.summary,.module}] AS nodes, '
-            + '[r IN relationships(p) | {source:startNode(r).id,target:endNode(r).id,type:type(r)}] AS edges LIMIT 1',
+            + '[r IN relationships(p) | {source:startNode(r).id,target:endNode(r).id,type:type(r),file:r.file,line:r.line,snippet:r.snippet,confidence:r.confidence}] AS edges LIMIT 1',
             id=id,target=target)
         if rows: paths.append(rows[0])
     if not paths: raise HTTPException(404,'No dependency path within four hops in this direction.')
@@ -387,7 +387,7 @@ def import_application(body: ImportRequest):
             tx.run('UNWIND $rows AS row CREATE (n:Entity:'+kind.capitalize()+') SET n = row',rows=batch).consume()
         for rel in ('CONTAINS','CALLS','COPIES','DEFINES','USES_FIELD','READS','WRITES'):
             batch=[e for e in edges if e['type']==rel]
-            tx.run('UNWIND $rows AS row MATCH (a:Entity {id:row.source}),(b:Entity {id:row.target}) CREATE (a)-[r:'+rel+']->(b) SET r.file=row.file,r.line=row.line',rows=batch).consume()
+            tx.run('UNWIND $rows AS row MATCH (a:Entity {id:row.source}),(b:Entity {id:row.target}) CREATE (a)-[r:'+rel+']->(b) SET r.file=row.file,r.line=row.line,r.snippet=row.snippet,r.confidence=row.confidence',rows=batch).consume()
     try:
         with DRIVER.session(database=os.getenv('NEO4J_DATABASE','neo4j')) as session: session.execute_write(write)
     except (DriverError,Neo4jError) as exc: raise HTTPException(503,'Import failed; check Neo4j connection.') from exc
