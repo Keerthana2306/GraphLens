@@ -13,6 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from neo4j import GraphDatabase, READ_ACCESS
 from neo4j.exceptions import DriverError, Neo4jError
 from openai import OpenAI
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).with_name('.env'))
@@ -166,17 +168,22 @@ def ai_json(system, payload):
     if not key: return None
     if time.monotonic() < _ai_retry_after or not _ai_lock.acquire(blocking=False): return None
     options = {'api_key':key,'timeout':5.0,'max_retries':0}
-    if provider=='gemini':
-        options['base_url']='https://generativelanguage.googleapis.com/v1beta/openai/'
     model = os.getenv('GEMINI_MODEL','gemini-3.8-flash') if provider=='gemini' else os.getenv('OPENAI_MODEL','gpt-4o-mini')
     try:
-        with OpenAI(**options) as client:
-            reply = client.chat.completions.create(model=model,response_format={'type':'json_object'},temperature=0,
-                messages=[{'role':'system','content':system},{'role':'user','content':json.dumps(payload)}])
-            value = json.loads(reply.choices[0].message.content or '{}')
-            if isinstance(value,dict):
-                value['_provider']=provider
-                return value
+        if provider=='gemini':
+            with genai.Client(api_key=key,http_options=types.HttpOptions(timeout=12000,retry_options=types.HttpRetryOptions(attempts=1))) as client:
+                reply = client.models.generate_content(model=model,contents=json.dumps(payload),
+                    config=types.GenerateContentConfig(system_instruction=system,response_mime_type='application/json',temperature=0))
+                value = json.loads(reply.text or '{}')
+        else:
+            with OpenAI(**options) as client:
+                reply = client.chat.completions.create(model=model,response_format={'type':'json_object'},temperature=0,
+                    messages=[{'role':'system','content':system},{'role':'user','content':json.dumps(payload)}])
+                value = json.loads(reply.choices[0].message.content or '{}')
+        if isinstance(value,dict):
+            value['_provider']=provider
+            log.info('AI response received from %s',provider)
+            return value
     except Exception as exc:
         _ai_retry_after = time.monotonic() + 60
         log.warning('%s unavailable; using fallback (%s, status=%s, code=%s)',provider,type(exc).__name__,getattr(exc,'status_code',None),getattr(exc,'code',None))
