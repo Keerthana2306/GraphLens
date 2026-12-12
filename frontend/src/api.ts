@@ -15,7 +15,11 @@ async function request<T>(path: string, body?: object): Promise<T> {
   return res.json()
 }
 const enc = encodeURIComponent
+export type TestCase = {id:string;title:string;scenario:string;expected:string;components:string[];priority:string}
+export type TestPlan = {tests:TestCase[];source:string;note:string}
 export const api = {
+  path: (id:string,target:string,direction:Direction) => request<Graph>('path?id='+enc(id)+'&target='+enc(target)+'&direction='+direction),
+  tests: (id:string,direction:Direction) => request<TestPlan>('tests',{id,direction}),
   overview: () => request<Graph>('overview'),
   expand: (id: string) => request<Graph>('expand?id='+enc(id)),
   search: (q: string) => request<Graph>('search?q='+enc(q)),
