@@ -7,9 +7,13 @@ export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: C
 export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'gemini'|'fallback'|'local' }
 export type Explanation = { reason?: string; cached?: boolean; explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'gemini'|'fallback'|'local' }
 const base = (import.meta.env.VITE_API || 'http://localhost:8000').replace(/\/$/, '')
+let workspace = 'demo'
+export function setWorkspace(id:string){workspace=id}
+export type Workspace = {workspace:string;title:string}
+export type ImportResult = Workspace & {nodes:number;edges:number;warnings:string[]}
 async function request<T>(path: string, body?: object): Promise<T> {
   let res: Response
-  try { res = await fetch(base + '/api/' + path, body ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : undefined) }
+  try { res = await fetch(base + '/api/' + path, body ? { method: 'POST', headers: {'Content-Type':'application/json','X-GraphLens-Workspace':workspace}, body: JSON.stringify(body) } : {headers:{'X-GraphLens-Workspace':workspace}}) }
   catch { throw new Error('Cannot reach GraphLens API. Check that FastAPI is running on port 8000.') }
   if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed (' + res.status + '). Please try again.') }
   return res.json()
@@ -18,6 +22,8 @@ const enc = encodeURIComponent
 export type TestCase = {id:string;title:string;scenario:string;expected:string;components:string[];priority:string}
 export type TestPlan = {tests:TestCase[];source:string;note:string}
 export const api = {
+  workspaces: () => request<Workspace[]>('workspaces'),
+  importApplication: (title:string,files:{name:string;content:string}[]) => request<ImportResult>('import',{title,files}),
   path: (id:string,target:string,direction:Direction) => request<Graph>('path?id='+enc(id)+'&target='+enc(target)+'&direction='+direction),
   tests: (id:string,direction:Direction) => request<TestPlan>('tests',{id,direction}),
   overview: () => request<Graph>('overview'),
