@@ -23,7 +23,11 @@ export type TestCase = {id:string;title:string;scenario:string;expected:string;c
 export type TestPlan = {tests:TestCase[];source:string;note:string}
 export type RuleCandidate = {id:string;program_id:string;program:string;file:string;line:number;snippet:string;fields:string[];status:'pending'|'approved'|'rejected';text:string}
 export type RuleSuggestion = {id:string;text:string;source:string;reason?:string|null}
+export type ChangeType = 'field_length'|'data_type'|'remove_program'|'business_rule'|'schema'|'replace_component'
+export type ChangeImpact = {id:string;name:string;kind:Kind;hops:number;severity:'high'|'medium'|'low';confidence:string;path:{source:string;target:string;type:string;file?:string|null;line?:number|null}[]}
+export type ChangeReport = {root:Node;change_type:ChangeType;label:string;proposal:string;risk:'high'|'medium'|'low';affected:ChangeImpact[];tests:TestCase[];guidance:string;note:string;source:string;summary:string;reason?:string}
 export const api = {
+  whatIf: (id:string,change_type:ChangeType,proposal:string,enrich=false) => request<ChangeReport>('what-if',{id,change_type,proposal,enrich}),
   examples: () => request<string[]>('examples'),
   ruleCandidates: () => request<RuleCandidate[]>('rule-candidates'),
   ruleSuggestions: (ids:string[]) => request<{rules:RuleSuggestion[]}>('rule-suggestions',{ids}),
