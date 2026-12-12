@@ -35,7 +35,7 @@ export default function App(){
     void api.overview().then(g=>{if(alive&&t===token.current)setFrames([{label:'Overview',graph:g}])}).catch(e=>{if(alive)fail(t,e)}).finally(()=>{if(alive)finish(t)})
     return()=>{alive=false;clearTimeout(toastTimer.current)}
   },[])
-  const graph=useMemo(()=>impact?merge(base,impact,selected):base,[base,impact,selected])
+  const graph=useMemo(()=>impact===base?base:impact?merge(base,impact,selected):base,[base,impact,selected])
   const visibleGraph=useMemo(()=>{if(graph.nodes.length<=200)return graph;const nodes=graph.nodes.slice(0,200),ids=new Set(nodes.map(n=>n.id));return {nodes,edges:graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}},[graph])
   const node=graph.nodes.find(n=>n.id===selected)
   function select(id:string){if(impact&&selected){++traceToken.current;setEvidence(undefined);setTarget(id!==selected&&impact.nodes.some(n=>n.id===id)?id:undefined);return}if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
@@ -54,12 +54,22 @@ export default function App(){
     if(!base.nodes.some(x=>x.id===n.id))setFrames(f=>[...f,{label:n.name,graph:cap(merge(base,{nodes:[n],edges:[]}),n.id),selected:n.id}])
   }
   function collapse(i:number){++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFrames(f=>f.slice(0,i+1));setSelected(frames[i].selected)}
+  async function explainFast(id:string,d:Direction,t:number){
+    try{
+      const local=await api.explain(id,d,false)
+      if(t!==token.current)return
+      setExplanation(local)
+      const result=await api.explain(id,d,true)
+      if(t===token.current)setExplanation(result)
+    }catch(e){if(t===token.current)fail(t,e)}
+    finally{if(t===token.current)setExplaining(false)}
+  }
   async function ask(q:string){
     const t=begin();setAsking(undefined)
     try{const a=await api.ask(q);if(t!==token.current)return
       const id=typeof a.entity==='string'?a.nodes.find(n=>n.id===a.entity||n.name===a.entity)?.id:a.entity.id
       setSelected(id);setFilters(kinds);setAsking(a);setFrames(f=>[f[0],{label:'AI query',graph:cap(a,id),selected:id}])
-      if(a.intent==='impact_of'&&id){setDirection('down');setImpact(a);setExplaining(true);setBusy(false);try{const result=await api.explain(id,'down');if(t===token.current)setExplanation(result)}catch(e){fail(t,e)}finally{if(t===token.current)setExplaining(false)}}
+      if(a.intent==='impact_of'&&id){setDirection('down');setImpact(a);setExplaining(true);setBusy(false);void explainFast(id,'down',t)}
     }catch(e){fail(t,e)}finally{finish(t)}
   }
   async function runImpact(d:Direction){
@@ -68,7 +78,7 @@ export default function App(){
     try{const g=await api.impact(id,d);if(t!==token.current)return
       if(merge(base,g,id).nodes.length>200)notify('Showing top 200')
       setImpact(g);setFilters(kinds);setExplaining(true);setBusy(false)
-      try{const result=await api.explain(id,d);if(t===token.current)setExplanation(result)}catch(e){fail(t,e)}finally{if(t===token.current)setExplaining(false)}
+      void explainFast(id,d,t)
     }catch(e){fail(t,e);if(t===token.current)setDirection(undefined)}finally{finish(t)}
   }
   async function trace(id:string){
