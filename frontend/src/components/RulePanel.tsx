@@ -37,6 +37,7 @@ export default function RulePanel({disabled,onApproved}:{disabled:boolean;onAppr
  <pre>{r.snippet}</pre>
  {r.status==='pending'?<>
  <small>{drafts[r.id]?.source==='gemini'?'Gemini suggestion — review required':drafts[r.id]?.source==='openai'?'OpenAI suggestion — review required':'Enter a source-backed description manually or request an AI suggestion.'}</small>
+ {drafts[r.id]?.reason&&<p role="status" className="muted">{drafts[r.id].reason}</p>}
  <textarea aria-label={'Rule description for '+r.program} maxLength={300} rows={3} disabled={loading} value={drafts[r.id]?.text||''} onChange={e=>setDrafts(old=>({...old,[r.id]:{id:r.id,text:e.target.value,source:'manual'}}))}/>
  <div className="source-heading"><button disabled={loading} onClick={()=>void review(r,'rejected')}>Reject</button><button className="primary" disabled={loading||!drafts[r.id]?.text.trim()} onClick={()=>void review(r,'approved')}>Approve rule</button></div>
  </>:<p>{r.text||'Rejected by reviewer'}</p>}
