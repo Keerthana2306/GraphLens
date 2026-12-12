@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, colors, kinds, empty, merge } from './api'
+import { api, colors, kinds, empty, merge, setWorkspace } from './api'
 import type { Graph, Node, Kind, Direction, Ask, Explanation } from './api'
 import GraphCanvas from './components/GraphCanvas'
 import Sidebar from './components/Sidebar'
 import Inspector from './components/Inspector'
+import ImportPanel from './components/ImportPanel'
 import './styles.css'
 type Frame={label:string; graph:Graph; selected?:string}
 export default function App(){
+  const [workspace,setActiveWorkspace]=useState('demo')
   const [frames,setFrames]=useState<Frame[]>([{label:'Overview',graph:empty}])
   const [selected,setSelected]=useState<string>(),[filters,setFilters]=useState<Kind[]>(kinds)
   const [impact,setImpact]=useState<Graph>(),[direction,setDirection]=useState<Direction>()
@@ -27,6 +29,7 @@ export default function App(){
   function begin(){const t=++token.current;clear();setBusy(true);setError('');return t}
   function fail(t:number,e:unknown){if(t===token.current)setError(e instanceof Error?e.message:'Something went wrong. Please retry.')}
   function finish(t:number){if(t===token.current)setBusy(false)}
+  function switchWorkspace(id:string){setWorkspace(id);setActiveWorkspace(id);setFrames([{label:'Overview',graph:empty}]);reset()}
   function reset(){
     const t=begin();setAsking(undefined);setSelected(undefined);setFilters(kinds)
     void api.overview().then(g=>{if(t===token.current)setFrames([{label:'Overview',graph:cap(g)}])}).catch(e=>fail(t,e)).finally(()=>finish(t))
@@ -96,9 +99,9 @@ export default function App(){
   }
   function clearImpact(){++token.current;setBusy(false);clear();setError('')}
   return <div className={full?"workspace fullscreen":"workspace"}>
-    <Sidebar filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
+    <Sidebar key={workspace} filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
     <main className="main">
-      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><ImportPanel active={workspace} onSwitch={switchWorkspace} busy={busy}/><button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       {asking&&<div className="answer-strip"><strong>Query result</strong> {asking.answer}</div>}
       {impact&&<div className="impact-strip"><strong>{impact.nodes.filter(n=>n.id!==selected).length} connected components</strong><span>{direction} · within four hops</span>{explanation&&<span className={"risk "+explanation.risk}>{explanation.risk} risk</span>}</div>}
