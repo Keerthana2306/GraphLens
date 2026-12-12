@@ -191,7 +191,8 @@ def ask(body: AskRequest):
     elif intent=='dependencies_of': answer = f'{name} directly depends on {max(n,0)} graph components.'
     elif intent=='dependents_of': answer = f'{max(n,0)} graph components directly depend on {name}.'
     else: answer = f'Changing {name} could impact {max(n,0)} connected components within four dependency hops.'
-    return {'intent':intent,'entity':target,'cypher':cypher,**g,'answer':answer}
+    return {'intent':intent,'entity':target,'cypher':cypher,**g,'answer':answer,
+            'source':'openai' if parsed.get('intent') == intent and isinstance(extracted,str) and extracted.strip() and candidates(extracted[:200]) else 'fallback'}
 
 @app.post('/api/explain')
 def explain(body: ExplainRequest):
@@ -205,5 +206,5 @@ def explain(body: ExplainRequest):
     fallback += f' Estimated change risk is {risk}; validate relevant business flows before release.'
     result = ai_json('Write a plain-English dependency and change-risk explanation of at most 120 words. Return JSON {"explanation":"..."}. Use only supplied nodes, edges, counts, direction and computed risk. Cite component names exactly as [node name]. Cite the root. Do not infer unobserved behavior or claim proven failures. Do not change the supplied risk.', {'root':root,'direction':body.direction,'risk':risk,'counts':c,'nodes':g['nodes'],'edges':g['edges']}) or {}
     text = result.get('explanation',''); citations = set(re.findall(r'\[([^\[\]]+)\]',text)) if isinstance(text,str) else set()
-    if not isinstance(text,str) or not text.strip() or len(text.split())>120 or root['name'] not in citations or not citations <= names: text = fallback
-    return {'explanation':text,'risk':risk}
+    valid = isinstance(text,str) and bool(text.strip()) and len(text.split())<=120 and root['name'] in citations and citations <= names
+    return {'explanation':text if valid else fallback,'risk':risk,'source':'openai' if valid else 'fallback'}
