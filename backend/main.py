@@ -387,6 +387,9 @@ def import_application(body: ImportRequest):
         raise HTTPException(413,'Source upload exceeds 500,000 characters.')
     try: workspace,nodes,edges,warnings = parse(body.files,body.title.strip() or 'Imported application')
     except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+    for n in nodes:
+        if n['kind']=='module':
+            n.update(import_warnings=warnings,source_files=len(body.files),import_nodes=len(nodes),import_edges=len(edges))
     def write(tx):
         for kind in ('module','program','copybook','field','table'):
             batch=[n for n in nodes if n['kind']==kind]
@@ -546,3 +549,30 @@ def business_rules():
         WITH n,collect(DISTINCT CASE WHEN q IS NOT NULL THEN
           {node:q{.id,.name,.kind,.summary,.module},type:type(r),file:r.file,line:r.line,snippet:r.snippet} END) AS links
         RETURN n{.id,.name,.kind,.summary,.module} AS node,links ORDER BY n.name,n.id LIMIT 200""")
+
+@app.get('/api/import-quality')
+def import_quality():
+    if _workspace.get()=='demo': raise HTTPException(400,'The synthetic demo has no source import record.')
+    rows=read("""MATCH (m:Module) WHERE m.workspace=$workspace
+        RETURN m.name AS title,m.source_files AS source_files,m.import_nodes AS import_nodes,
+        m.import_edges AS import_edges,m.import_warnings AS warnings LIMIT 1""")
+    if not rows: raise HTTPException(404,'Workspace not found.')
+    return rows[0]
+
+class DeleteWorkspaceRequest(BaseModel):
+    workspace: str = Field(min_length=1,max_length=32)
+    confirm_title: str = Field(min_length=1,max_length=60)
+
+@app.post('/api/delete-workspace')
+def delete_workspace(body: DeleteWorkspaceRequest):
+    if not re.fullmatch(r'[a-f0-9]{32}',body.workspace) or body.workspace!=_workspace.get():
+        raise HTTPException(403,'Only the selected imported workspace can be deleted.')
+    def write(tx):
+        m=tx.run("MATCH (m:Module {workspace:$ws}) RETURN m.name AS title LIMIT 1",ws=body.workspace).single()
+        if not m: raise HTTPException(404,'Workspace not found.')
+        if m['title']!=body.confirm_title: raise HTTPException(422,'Application name does not match.')
+        tx.run("MATCH (n) WHERE n.workspace=$ws AND (n:Entity OR n:RuleReview) DETACH DELETE n",ws=body.workspace).consume()
+    try:
+        with DRIVER.session(database=os.getenv('NEO4J_DATABASE','neo4j')) as session: session.execute_write(write)
+    except (DriverError,Neo4jError) as exc: raise HTTPException(503,'Could not delete the selected workspace.') from exc
+    return {'deleted':body.workspace}
