@@ -5,7 +5,7 @@ export type Edge = { source: string; target: string; type: string; weight?: numb
 export type Counts = Record<'programs'|'tables'|'fields'|'rules', number>
 export type Graph = { nodes: Node[]; edges: Edge[]; counts?: Counts; summary?: Counts }
 export type Ask = Graph & { intent: string; entity: Node | string; cypher: string; answer: string; source?: 'openai'|'gemini'|'fallback'|'local' }
-export type Explanation = { explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'gemini'|'fallback'|'local' }
+export type Explanation = { reason?: string; cached?: boolean; explanation: string; risk: 'low'|'medium'|'high'; source?: 'openai'|'gemini'|'fallback'|'local' }
 const base = (import.meta.env.VITE_API || 'http://localhost:8000').replace(/\/$/, '')
 async function request<T>(path: string, body?: object): Promise<T> {
   let res: Response
