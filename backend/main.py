@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request
 from cobol_import import parse
 from change_assessment import assess, CHANGE_TYPES
+from enterprise_analysis import analyze
 from fastapi.middleware.cors import CORSMiddleware
 from neo4j import GraphDatabase, READ_ACCESS
 from neo4j.exceptions import DriverError, Neo4jError
@@ -524,3 +525,15 @@ def what_if(body: WhatIfRequest):
         else:
             report['reason']=_ai_reason.get() or 'AI interpretation did not pass evidence validation.'
     return report
+
+@app.get('/api/enterprise-analysis')
+def enterprise_analysis():
+    rows=read("""MATCH (n:Entity) WHERE coalesce(n.workspace,'demo')=$workspace
+        RETURN n{.id,.name,.kind,.summary,.module,.stub} AS node ORDER BY n.id LIMIT 1001""")
+    if len(rows)>1000: raise HTTPException(422,'Workspace exceeds the 1000-component analytics limit.')
+    nodes=[r['node'] for r in rows]
+    rels=read("""MATCH (a:Entity)-[r]->(b:Entity)
+        WHERE coalesce(a.workspace,'demo')=$workspace AND coalesce(b.workspace,'demo')=$workspace
+        RETURN {source:a.id,target:b.id,type:type(r),file:r.file,line:r.line,snippet:r.snippet,confidence:r.confidence} AS edge LIMIT 10001""")
+    if len(rels)>10000: raise HTTPException(422,'Workspace exceeds the 10000-relationship analytics limit.')
+    return analyze(nodes,[r['edge'] for r in rels])
