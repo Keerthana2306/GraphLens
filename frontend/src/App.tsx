@@ -1,122 +1,85 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
-
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+import { useEffect, useRef, useState } from 'react'
+import { api, colors, kinds, empty, merge } from './api'
+import type { Graph, Node, Kind, Direction, Ask, Explanation } from './api'
+import GraphCanvas from './components/GraphCanvas'
+import Sidebar from './components/Sidebar'
+import Inspector from './components/Inspector'
+import './styles.css'
+type Frame={label:string; graph:Graph; selected?:string}
+export default function App(){
+  const [frames,setFrames]=useState<Frame[]>([{label:'Overview',graph:empty}])
+  const [selected,setSelected]=useState<string>(),[filters,setFilters]=useState<Kind[]>(kinds)
+  const [impact,setImpact]=useState<Graph>(),[direction,setDirection]=useState<Direction>()
+  const [asking,setAsking]=useState<Ask>(),[explanation,setExplanation]=useState<Explanation>()
+  const [busy,setBusy]=useState(false),[explaining,setExplaining]=useState(false),[error,setError]=useState(''),[toast,setToast]=useState('')
+  const token=useRef(0), toastTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  const frame=frames[frames.length-1], base=frame.graph
+  function notify(message:string){setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3500)}
+  function cap(g:Graph,priority?:string):Graph{
+    if(g.nodes.length<=200)return g
+    notify('Showing top 200');const nodes=[...g.nodes].sort((a,b)=>Number(b.id===priority)-Number(a.id===priority)).slice(0,200),ids=new Set(nodes.map(n=>n.id))
+    return {...g,nodes,edges:g.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}
+  }
+  function clear(){setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
+  function begin(){const t=++token.current;clear();setBusy(true);setError('');return t}
+  function fail(t:number,e:unknown){if(t===token.current)setError(e instanceof Error?e.message:'Something went wrong. Please retry.')}
+  function finish(t:number){if(t===token.current)setBusy(false)}
+  function reset(){
+    const t=begin();setAsking(undefined);setSelected(undefined);setFilters(kinds)
+    void api.overview().then(g=>{if(t===token.current)setFrames([{label:'Overview',graph:cap(g)}])}).catch(e=>fail(t,e)).finally(()=>finish(t))
+  }
+  useEffect(()=>{let alive=true;const t=++token.current
+    void api.overview().then(g=>{if(alive&&t===token.current)setFrames([{label:'Overview',graph:g}])}).catch(e=>{if(alive)fail(t,e)}).finally(()=>{if(alive)finish(t)})
+    return()=>{alive=false;clearTimeout(toastTimer.current)}
+  },[])
+  const graph=impact?merge(base,impact,selected):base
+  const visibleGraph=graph.nodes.length>200?{nodes:graph.nodes.slice(0,200),edges:graph.edges.filter(e=>graph.nodes.slice(0,200).some(n=>n.id===e.source)&&graph.nodes.slice(0,200).some(n=>n.id===e.target))}:graph
+  const node=graph.nodes.find(n=>n.id===selected)
+  function select(id:string){if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
+  async function expand(id:string){
+    if(busy)return
+    const n=graph.nodes.find(x=>x.id===id);if(!n||!['module','program','copybook','table'].includes(n.kind))return
+    const t=begin();setSelected(id);setAsking(undefined)
+    try{const g=await api.expand(id);if(t!==token.current)return
+      const joined=cap(merge(merge(base,{nodes:[n],edges:[]}),g,id),id)
+      setFilters(kinds);setFrames(f=>[...f,{label:n.name,graph:joined,selected:id}])
+    }catch(e){fail(t,e)}finally{finish(t)}
+  }
+  function focus(n:Node){
+    ++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFilters(kinds);setSelected(n.id)
+    if(!base.nodes.some(x=>x.id===n.id))setFrames(f=>[...f,{label:n.name,graph:cap(merge(base,{nodes:[n],edges:[]}),n.id),selected:n.id}])
+  }
+  function collapse(i:number){++token.current;setBusy(false);clear();setAsking(undefined);setError('');setFrames(f=>f.slice(0,i+1));setSelected(frames[i].selected)}
+  async function ask(q:string){
+    const t=begin();setAsking(undefined)
+    try{const a=await api.ask(q);if(t!==token.current)return
+      const id=typeof a.entity==='string'?a.nodes.find(n=>n.id===a.entity||n.name===a.entity)?.id:a.entity.id
+      setSelected(id);setFilters(kinds);setAsking(a);setFrames(f=>[f[0],{label:'AI query',graph:cap(a,id),selected:id}])
+    }catch(e){fail(t,e)}finally{finish(t)}
+  }
+  async function runImpact(d:Direction){
+    if(!node)return
+    const id=node.id,t=begin();setDirection(d)
+    try{const g=await api.impact(id,d);if(t!==token.current)return
+      if(merge(base,g,id).nodes.length>200)notify('Showing top 200')
+      setImpact(g);setFilters(kinds);setExplaining(true);setBusy(false)
+      try{const result=await api.explain(id,d);if(t===token.current)setExplanation(result)}catch(e){fail(t,e)}finally{if(t===token.current)setExplaining(false)}
+    }catch(e){fail(t,e);if(t===token.current)setDirection(undefined)}finally{finish(t)}
+  }
+  function clearImpact(){++token.current;setBusy(false);clear();setError('')}
+  return <div className="workspace">
+    <Sidebar filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
+    <main className="main">
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><span className="status"><i/> Live workspace</span></header>
+      <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
+      <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} filters={filters} onSelect={select} onExpand={expand}/>
+        {busy&&<div className="loading"><i className="spinner"/> Loading graph…</div>}
+        {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')}>×</button></div>}
+        {toast&&<div className="toast" role="status">{toast}</div>}
+        {!visibleGraph.nodes.length&&!busy&&!error&&<div className="loading">No graph data. Select Reset view to retry.</div>}
+      </div>
+      <div className="legend">{impact?<><span>Impact distance</span>{['#ef4444','#f97316','#eab308','#fde68a'].map((c,i)=><span key={c}><i style={{background:c}}/>Hop {i+1}</span>)}</>:kinds.map(k=><span key={k}><i style={{background:colors[k]}}/>{k}</span>)}</div>
+    </main>
+    <Inspector node={node} counts={impact?.summary||impact?.counts} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
+  </div>
 }
-
-export default App
