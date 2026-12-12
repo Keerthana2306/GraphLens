@@ -12,7 +12,8 @@ export default function App(){
   const [impact,setImpact]=useState<Graph>(),[direction,setDirection]=useState<Direction>()
   const [asking,setAsking]=useState<Ask>(),[explanation,setExplanation]=useState<Explanation>()
   const [busy,setBusy]=useState(true),[explaining,setExplaining]=useState(false),[error,setError]=useState(''),[toast,setToast]=useState('')
-  const [full,setFull]=useState(false)
+  const [full,setFull]=useState(false),[business,setBusiness]=useState(false)
+  const [evidence,setEvidence]=useState<Graph>(),[target,setTarget]=useState<string>()
   const token=useRef(0), toastTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const frame=frames[frames.length-1], base=frame.graph
   function notify(message:string){setToast(message);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3500)}
@@ -21,7 +22,7 @@ export default function App(){
     notify('Showing top 200');const nodes=[...g.nodes].sort((a,b)=>Number(b.id===priority)-Number(a.id===priority)).slice(0,200),ids=new Set(nodes.map(n=>n.id))
     return {...g,nodes,edges:g.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}
   }
-  function clear(){setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
+  function clear(){setEvidence(undefined);setTarget(undefined);setImpact(undefined);setDirection(undefined);setExplanation(undefined);setExplaining(false)}
   function begin(){const t=++token.current;clear();setBusy(true);setError('');return t}
   function fail(t:number,e:unknown){if(t===token.current)setError(e instanceof Error?e.message:'Something went wrong. Please retry.')}
   function finish(t:number){if(t===token.current)setBusy(false)}
@@ -36,7 +37,7 @@ export default function App(){
   const graph=useMemo(()=>impact?merge(base,impact,selected):base,[base,impact,selected])
   const visibleGraph=useMemo(()=>{if(graph.nodes.length<=200)return graph;const nodes=graph.nodes.slice(0,200),ids=new Set(nodes.map(n=>n.id));return {nodes,edges:graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))}},[graph])
   const node=graph.nodes.find(n=>n.id===selected)
-  function select(id:string){if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
+  function select(id:string){if(impact&&selected){setEvidence(undefined);setTarget(id===selected?undefined:id);return}if(id===selected)return;++token.current;setBusy(false);clear();setSelected(id);if(!base.nodes.some(n=>n.id===id)){const n=graph.nodes.find(n=>n.id===id);if(n)setFrames(f=>[...f.slice(0,-1),{...frame,graph:cap(merge(base,{nodes:[n],edges:[]}),id)}])}}
   async function expand(id:string){
     if(busy)return
     const n=graph.nodes.find(x=>x.id===id);if(!n||!['module','program','copybook','table'].includes(n.kind))return
@@ -69,15 +70,20 @@ export default function App(){
       try{const result=await api.explain(id,d);if(t===token.current)setExplanation(result)}catch(e){fail(t,e)}finally{if(t===token.current)setExplaining(false)}
     }catch(e){fail(t,e);if(t===token.current)setDirection(undefined)}finally{finish(t)}
   }
+  async function trace(id:string){
+    if(!selected||!direction)return
+    const t=token.current;setError('');setEvidence(undefined);setTarget(id)
+    try{const g=await api.path(selected,id,direction);if(t===token.current){setFilters(kinds);setEvidence(g)}}catch(e){fail(t,e)}
+  }
   function clearImpact(){++token.current;setBusy(false);clear();setError('')}
   return <div className={full?"workspace fullscreen":"workspace"}>
     <Sidebar filters={filters} onFilter={k=>setFilters(f=>f.includes(k)?f.filter(x=>x!==k):[...f,k])} onFocus={focus} onAsk={ask} onReset={reset} busy={busy}/>
     <main className="main">
-      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><span className="status"><i/> Graph workspace</span><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
+      <header className="topbar"><div><div className="section-label">KNOWLEDGE GRAPH</div><nav>{frames.map((f,i)=><span key={i}>{i>0&&<b> / </b>}<button onClick={()=>collapse(i)} className={i===frames.length-1?'current':''}>{f.label}</button></span>)}</nav></div><div className="header-actions"><button onClick={()=>setBusiness(v=>!v)}>{business?"Business view":"Developer view"} · switch</button><button onClick={()=>setFull(v=>!v)}>{full?"Exit focus":"⛶ Focus graph"}</button></div></header>
       <div className="graph-toolbar"><span>{visibleGraph.nodes.filter(n=>filters.includes(n.kind)).length} components · {visibleGraph.edges.filter(e=>visibleGraph.nodes.some(n=>n.id===e.source&&filters.includes(n.kind))&&visibleGraph.nodes.some(n=>n.id===e.target&&filters.includes(n.kind))).length} connections</span><span>Double-click to expand</span></div>
       {asking&&<div className="answer-strip"><strong>Query result</strong> {asking.answer}</div>}
       {impact&&<div className="impact-strip"><strong>{impact.nodes.filter(n=>n.id!==selected).length} connected components</strong><span>{direction} · within four hops</span>{explanation&&<span className={"risk "+explanation.risk}>{explanation.risk} risk</span>}</div>}
-      <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} filters={filters} onSelect={select} onExpand={expand}/>
+      <div className="graph-region"><GraphCanvas graph={visibleGraph} selected={selected} impact={impact} evidence={evidence} business={business} filters={filters} onSelect={select} onExpand={expand}/>
         {busy&&<div className="loading"><i className="spinner"/> Loading graph…</div>}
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')}>×</button></div>}
         {toast&&<div className="toast" role="status">{toast}</div>}
@@ -85,6 +91,6 @@ export default function App(){
       </div>
       <div className="legend">{impact?<><span>Impact distance</span>{['#ef4444','#f97316','#eab308','#fde68a'].map((c,i)=><span key={c}><i style={{background:c}}/>Hop {i+1}</span>)}</>:kinds.map(k=><span key={k}><i style={{background:colors[k]}}/>{k}</span>)}</div>
     </main>
-    <Inspector node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
+    <Inspector key={selected||'none'} business={business} impact={impact} evidence={evidence} target={target} onTrace={trace} onClearTrace={()=>{setEvidence(undefined);setTarget(undefined)}} node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
   </div>
 }
