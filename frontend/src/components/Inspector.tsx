@@ -1,6 +1,7 @@
 import { colors } from '../api'
 import type { Node, Direction, Counts, Explanation, Ask, Graph } from '../api'
 import ChangeActions from './ChangeActions'
+import WhatIfPanel from './WhatIfPanel'
 type Props={onRetryExplanation:()=>void;business:boolean;impact?:Graph;evidence?:Graph;target?:string;onTrace:(id:string)=>void;onClearTrace:()=>void;node?:Node; counts?:Counts; explanation?:Explanation; asking?:Ask; busy:boolean; explaining:boolean; direction?:Direction; onExpand:()=>void; onImpact:(d:Direction)=>void; onClear:()=>void}
 export default function Inspector(p:Props){
   const n=p.node
@@ -11,6 +12,7 @@ export default function Inspector(p:Props){
       {['module','program','table','copybook'].includes(n.kind)&&<button className="wide" disabled={p.busy} onClick={p.onExpand}>Expand component ↗</button>}
       <div className="section-label">CHANGE IMPACT</div><p className="muted">Explore dependencies within four hops.</p>
       <div className="impact-buttons">{(['up','down','both'] as Direction[]).map((d,i)=><button key={d} disabled={p.busy} className={p.direction===d?'active':''} onClick={()=>p.onImpact(d)}>{(p.business?['What it relies on','What could be affected','All dependencies']:['↑ Show upstream','↓ Show downstream','↕ Show both'])[i]}</button>)}</div>
+      <WhatIfPanel key={n.id} root={n} disabled={p.busy||p.explaining} onShowImpact={()=>p.onImpact('down')}/>
       <button className="wide subtle" onClick={p.onClear} disabled={!p.direction}>Clear impact</button>
       {p.counts&&<div className="counts">{Object.entries(p.counts).map(([k,v])=><div key={k}><strong>{v}</strong><small>{k}</small></div>)}</div>}
       <div className="insight"><h3>✧ AI explanation {p.explanation&&<span className={'risk '+p.explanation.risk}>{p.explanation.risk} risk</span>}</h3>
