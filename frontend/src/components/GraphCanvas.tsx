@@ -3,7 +3,7 @@ import cytoscape from 'cytoscape'
 import type { Core, Layouts, StylesheetStyle, ElementDefinition } from 'cytoscape'
 import fcose from 'cytoscape-fcose'
 import { colors, edgeId } from '../api'
-import type { Graph, Kind, Node } from '../api'
+import type { Graph, Kind, Node, Edge } from '../api'
 cytoscape.use(fcose)
 const shapes = {module:'round-rectangle',program:'ellipse',copybook:'diamond',table:'barrel',field:'ellipse',rule:'hexagon'} as const
 const styles: StylesheetStyle[] = [
@@ -11,6 +11,8 @@ const styles: StylesheetStyle[] = [
   ...Object.entries(shapes).map(([k,shape])=>({selector:'node[kind = "'+k+'"]',style:{shape}})),
   {selector:'node[kind = "module"]',style:{'text-valign':'center','text-margin-y':0,'font-size':15,'text-outline-width':0,'color':'#fff'}},
   {selector:'edge',style:{'width':'data(width)','line-color':'#52627b','target-arrow-color':'#52627b','target-arrow-shape':'triangle','curve-style':'bezier','arrow-scale':.8,'font-size':9,'color':'#e2e8f0','text-background-color':'#111827','text-background-opacity':1,'text-background-padding':'3px'}},
+  {selector:'edge[confidence = "inferred"]',style:{'line-style':'dashed'}},
+  {selector:'edge[confidence = "unresolved"]',style:{'line-style':'dotted','line-color':'#eab308','target-arrow-color':'#eab308'}},
   {selector:'edge.hover',style:{label:'data(type)','line-color':'#a5b4fc','target-arrow-color':'#a5b4fc'}},
   {selector:'.dim',style:{opacity:.15}},
   {selector:'node.hop1',style:{'background-color':'#ef4444'}},{selector:'node.hop2',style:{'background-color':'#f97316'}},
@@ -20,7 +22,7 @@ const styles: StylesheetStyle[] = [
   {selector:'node.evidence',style:{'border-width':3,'border-color':'#67e8f9','border-opacity':1}},
   {selector:'node.stub',style:{'border-style':'dashed'}},
 ]
-type Props = {graph:Graph; evidence?:Graph; business?:boolean; selected?:string; impact?:Graph; filters:Kind[]; onSelect:(id:string)=>void; onExpand:(id:string)=>void}
+type Props = {graph:Graph; evidence?:Graph; business?:boolean; selected?:string; impact?:Graph; filters:Kind[]; onEdge:(edge:Edge)=>void; onSelect:(id:string)=>void; onExpand:(id:string)=>void}
 export default function GraphCanvas(p:Props) {
   const host=useRef<HTMLDivElement>(null), cy=useRef<Core|null>(null), layout=useRef<Layouts|null>(null)
   const callbacks=useRef(p)
@@ -31,6 +33,7 @@ export default function GraphCanvas(p:Props) {
     cy.current=c
     let lastId='',lastTime=0
     c.on('tap','node',e=>{const id=e.target.id(), now=Date.now(); callbacks.current.onSelect(id); if(lastId===id&&now-lastTime<320){callbacks.current.onExpand(id);lastId=''}else{lastId=id;lastTime=now}})
+    c.on('tap','edge',e=>callbacks.current.onEdge(e.target.data() as Edge))
     c.on('mouseover','edge',e=>e.target.addClass('hover'))
     c.on('mouseout','edge',e=>e.target.removeClass('hover'))
     const observer=new ResizeObserver(()=>{c.resize();if(c.nodes().length)c.fit(undefined,30)});observer.observe(host.current)
