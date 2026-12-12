@@ -10,7 +10,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from cobol_import import parse
 from fastapi.middleware.cors import CORSMiddleware
 from neo4j import GraphDatabase, READ_ACCESS
 from neo4j.exceptions import DriverError, Neo4jError
@@ -35,7 +36,20 @@ async def lifespan(app):
 app = FastAPI(title='GraphLens', lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])
 
+_workspace = ContextVar('workspace',default='demo')
+
+@app.middleware('http')
+async def workspace_scope(request: Request, call_next):
+    workspace = request.headers.get('X-GraphLens-Workspace','demo')
+    if workspace != 'demo' and not re.fullmatch(r'[a-f0-9]{32}',workspace):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'detail':'Invalid workspace'},status_code=400)
+    token = _workspace.set(workspace)
+    try: return await call_next(request)
+    finally: _workspace.reset(token)
+
 def read(cypher, **params):
+    params.setdefault('workspace',_workspace.get())
     try:
         with DRIVER.session(database=os.getenv('NEO4J_DATABASE','neo4j'), default_access_mode=READ_ACCESS) as session:
             return [r.data() for r in session.run(cypher, **params)]
@@ -51,7 +65,7 @@ def graph(cypher, **params):
     return rows[0] if rows else {'nodes':[], 'edges':[]}
 
 def entity(id):
-    rows = read('MATCH (n:Entity {id:$id}) RETURN '+PROPS+' AS node LIMIT 1', id=id)
+    rows = read('MATCH (n:Entity {id:$id}) WHERE coalesce(n.workspace,\'demo\')=$workspace RETURN '+PROPS+' AS node LIMIT 1', id=id)
     if not rows: raise HTTPException(404, f'Unknown graph node: {id}')
     return rows[0]['node']
 
@@ -66,12 +80,12 @@ RETURN ns AS nodes, collect(DISTINCT CASE WHEN r IS NOT NULL THEN
 
 @app.get('/api/overview')
 def overview():
-    return graph('''MATCH (m:Module)
+    return graph('''MATCH (m:Module) WHERE coalesce(m.workspace,'demo')=$workspace
     OPTIONAL MATCH (m)-[:CONTAINS]->(p:Program)
     WITH m,count(p) AS total ORDER BY m.name LIMIT 60
     WITH collect(m{.id,.name,.kind,.summary,.module,count:total}) AS ns
     OPTIONAL MATCH (a:Module)-[:CONTAINS]->(:Program)-[r:CALLS]->(:Program)<-[:CONTAINS]-(b:Module)
-    WHERE a <> b
+    WHERE a <> b AND coalesce(a.workspace,'demo')=$workspace AND coalesce(b.workspace,'demo')=$workspace
     WITH ns,a,b,count(r) AS weight
     RETURN ns AS nodes,collect(CASE WHEN a IS NOT NULL THEN
     {source:a.id,target:b.id,type:'DEPENDS_ON',weight:weight} END) AS edges LIMIT 1''')
@@ -92,7 +106,7 @@ RETURN ns AS nodes,collect(DISTINCT CASE WHEN r IS NOT NULL THEN {source:a.id,ta
 def expand(id: str):
     n = entity(id)
     if n['kind']=='module': return graph(MODULE_EXPAND,id=id)
-    rel = {'program':'COPIES|READS|WRITES|USES_FIELD|IMPLEMENTED_IN', 'copybook':'DEFINES','table':'BELONGS_TO'}.get(n['kind'])
+    rel = {'program':'CALLS|COPIES|READS|WRITES|USES_FIELD|IMPLEMENTED_IN', 'copybook':'DEFINES','table':'BELONGS_TO'}.get(n['kind'])
     if not rel: return {'nodes':[n],'edges':[]}
     return graph(f'''MATCH (s:Entity {{id:$id}})
     OPTIONAL MATCH (s)-[:{rel}]-(q:Entity)
@@ -101,6 +115,7 @@ def expand(id: str):
     WITH {PROPS} AS node'''+FINISH,id=id)
 
 SEARCH = '''CALL db.index.fulltext.queryNodes('nameIdx',$text) YIELD node AS n,score
+WHERE coalesce(n.workspace,'demo')=$workspace
 RETURN n{.id,.name,.kind,.summary,.module} AS node,score ORDER BY score DESC,n.id LIMIT $limit'''
 STOP = set('a an the is are to of on for with and or what which who how if i me show find tell about does do would could will can happen happens change changed changing affect affects affected impact impacts depend depends dependent dependents dependency dependencies rule rules use uses used by from upstream downstream related relationship relationships please get need'.split())
 
@@ -243,7 +258,7 @@ def ask(body: AskRequest):
         else:
             matches, source = local, 'fallback'
     if not matches: raise HTTPException(404,'No matching component. Try ACCTINQ, CUST-BALANCE, or Card.')
-    target = matches[0]; cypher = ASK_QUERIES[intent]
+    target = matches[0]; entity(target['id']); cypher = ASK_QUERIES[intent]
     g = graph(cypher,id=target['id'])
     n = len(g['nodes'])-1; name = target['name']
     if intent=='find': answer = f'{name}: {target["summary"]}'
@@ -352,3 +367,32 @@ def recommended_tests(body: ExplainRequest):
                     used=True
                 break
     return {'tests':candidates,'source':result.get('_provider','fallback') if used else 'fallback','note':'Suggested scenarios only; review against actual requirements and execute in a test environment.'}
+
+class SourceFile(BaseModel):
+    name: str = Field(min_length=1,max_length=200)
+    content: str = Field(max_length=100000)
+class ImportRequest(BaseModel):
+    title: str = Field(min_length=1,max_length=60)
+    files: list[SourceFile] = Field(min_length=1,max_length=20)
+
+@app.post('/api/import')
+def import_application(body: ImportRequest):
+    if sum(len(f.content) for f in body.files)>500000:
+        raise HTTPException(413,'Source upload exceeds 500,000 characters.')
+    try: workspace,nodes,edges,warnings = parse(body.files,body.title.strip() or 'Imported application')
+    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+    def write(tx):
+        for kind in ('module','program','copybook','field','table'):
+            batch=[n for n in nodes if n['kind']==kind]
+            tx.run('UNWIND $rows AS row CREATE (n:Entity:'+kind.capitalize()+') SET n = row',rows=batch).consume()
+        for rel in ('CONTAINS','CALLS','COPIES','DEFINES','USES_FIELD','READS','WRITES'):
+            batch=[e for e in edges if e['type']==rel]
+            tx.run('UNWIND $rows AS row MATCH (a:Entity {id:row.source}),(b:Entity {id:row.target}) CREATE (a)-[r:'+rel+']->(b) SET r.file=row.file,r.line=row.line',rows=batch).consume()
+    try:
+        with DRIVER.session(database=os.getenv('NEO4J_DATABASE','neo4j')) as session: session.execute_write(write)
+    except (DriverError,Neo4jError) as exc: raise HTTPException(503,'Import failed; check Neo4j connection.') from exc
+    return {'workspace':workspace,'title':body.title,'nodes':len(nodes),'edges':len(edges),'warnings':warnings}
+
+@app.get('/api/workspaces')
+def workspaces():
+    return read("MATCH (m:Module) WHERE m.workspace IS NOT NULL RETURN DISTINCT m.workspace AS workspace,m.name AS title ORDER BY title LIMIT 100")
