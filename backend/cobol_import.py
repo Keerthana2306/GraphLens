@@ -58,13 +58,22 @@ def parse(files, title):
     for filename,kind,key,lines in units:
         if kind!='program': continue
         procedure=False
+        conditions=[]
         visible={name:set(ids) for name,ids in definitions[key].items()}
         for _,line in lines:
             for m in re.finditer(r'\bCOPY\s+["\']?('+NAME+r')',line):
                 copy_id=workspace+':copybook:'+m.group(1)
                 for name,ids in definitions.get(copy_id,{}).items(): visible.setdefault(name,set()).update(ids)
-        for i,line in lines:
+        for pos,(i,line) in enumerate(lines):
             if 'PROCEDURE DIVISION' in line: procedure=True
+            if procedure and re.match(r'\s*IF\s+',line) and len(conditions)<20:
+                block=[]
+                for j,statement in lines[pos:pos+12]:
+                    block.append(sources[filename][j][:300])
+                    if re.match(r'\s*END-IF\b',statement): break
+                if re.match(r'\s*END-IF\b',lines[pos+len(block)-1][1]) and not any(re.match(r'\s*IF\s+',x[1]) for x in lines[pos+1:pos+len(block)]):
+                    import json
+                    conditions.append(json.dumps({'line':i,'file':filename,'snippet':'\n'.join(block),'fields':[next(iter(visible[n])) for n in sorted(set(re.findall(NAME,line)) & visible.keys()) if len(visible[n])==1]}))
             for m in re.finditer(r'\bCALL\s+["\']('+NAME+r')["\']',line):
                 link(key,node('program',m.group(1),'Referenced program; source may be missing.',True),'CALLS',filename,i)
             if re.search(r'\bCALL\s+[^"\s\']',line): warnings.append(f'{filename}:{i}: dynamic CALL not resolved')
@@ -76,6 +85,7 @@ def parse(files, title):
                     if len(visible[name])!=1:
                         warnings.append(f'{filename}:{i}: ambiguous field {name}; usage not linked');continue
                     link(key,next(iter(visible[name])),'USES_FIELD',filename,i,'inferred')
+        nodes[key]['rule_candidates']=conditions
         # Common embedded SQL statements, including multiline SQL blocks.
         code='\n'.join(line for _,line in lines)
         for sql in re.finditer(r'\bEXEC\s+SQL\b(.*?)\bEND-EXEC\b',code,re.S):
