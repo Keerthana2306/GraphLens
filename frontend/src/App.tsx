@@ -64,6 +64,14 @@ export default function App(){
     }catch(e){if(t===token.current)fail(t,e)}
     finally{if(t===token.current)setExplaining(false)}
   }
+  async function retryExplanation(){
+    if(!selected||!direction||explaining)return
+    const t=token.current
+    setExplaining(true)
+    try{const result=await api.explain(selected,direction,true);if(t===token.current)setExplanation(result)}
+    catch(e){fail(t,e)}
+    finally{if(t===token.current)setExplaining(false)}
+  }
   async function ask(q:string){
     const t=begin();setAsking(undefined)
     try{const a=await api.ask(q);if(t!==token.current)return
@@ -73,7 +81,7 @@ export default function App(){
     }catch(e){fail(t,e)}finally{finish(t)}
   }
   async function runImpact(d:Direction){
-    if(!node)return
+    if(!node|| (impact&&direction===d&&explaining))return
     const id=node.id,t=begin();setDirection(d)
     try{const g=await api.impact(id,d);if(t!==token.current)return
       if(merge(base,g,id).nodes.length>200)notify('Showing top 200')
@@ -102,6 +110,6 @@ export default function App(){
       </div>
       <div className="legend">{impact?<><span>Impact distance</span>{['#ef4444','#f97316','#eab308','#fde68a'].map((c,i)=><span key={c}><i style={{background:c}}/>Hop {i+1}</span>)}</>:kinds.map(k=><span key={k}><i style={{background:colors[k]}}/>{k}</span>)}</div>
     </main>
-    <Inspector key={selected||'none'} business={business} impact={impact} evidence={evidence} target={target} onTrace={trace} onClearTrace={()=>{++traceToken.current;setEvidence(undefined);setTarget(undefined)}} node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
+    <Inspector key={selected||'none'} business={business} impact={impact} evidence={evidence} target={target} onTrace={trace} onClearTrace={()=>{++traceToken.current;setEvidence(undefined);setTarget(undefined)}} node={node} counts={impact?.summary||impact?.counts||(impact?{programs:impact.nodes.filter(n=>n.id!==selected&&n.kind==='program').length,tables:impact.nodes.filter(n=>n.id!==selected&&n.kind==='table').length,fields:impact.nodes.filter(n=>n.id!==selected&&n.kind==='field').length,rules:impact.nodes.filter(n=>n.id!==selected&&n.kind==='rule').length}:undefined)} onRetryExplanation={retryExplanation} explanation={explanation} asking={asking} busy={busy} explaining={explaining} direction={direction} onExpand={()=>selected&&void expand(selected)} onImpact={runImpact} onClear={clearImpact}/>
   </div>
 }
