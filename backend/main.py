@@ -38,7 +38,6 @@ async def lifespan(app):
 app = FastAPI(title='GraphLens', lifespan=lifespan)
 PUBLIC_DEMO = os.getenv('PUBLIC_DEMO','').lower() in ('1','true','yes')
 origins = [x.strip() for x in os.getenv('CORS_ORIGINS','*').split(',') if x.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=['*'], allow_headers=['*'])
 
 @app.get('/health')
 def health():
@@ -58,6 +57,9 @@ async def workspace_scope(request: Request, call_next):
     token = _workspace.set(workspace)
     try: return await call_next(request)
     finally: _workspace.reset(token)
+
+# CORS must wrap workspace middleware, including rejected public writes.
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=['*'], allow_headers=['*'])
 
 def read(cypher, **params):
     params.setdefault('workspace',_workspace.get())
