@@ -36,12 +36,21 @@ async def lifespan(app):
     DRIVER.close()
 
 app = FastAPI(title='GraphLens', lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])
+PUBLIC_DEMO = os.getenv('PUBLIC_DEMO','').lower() in ('1','true','yes')
+origins = [x.strip() for x in os.getenv('CORS_ORIGINS','*').split(',') if x.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=['*'], allow_headers=['*'])
+
+@app.get('/health')
+def health():
+    return {'status':'ok','public_demo':PUBLIC_DEMO}
 
 _workspace = ContextVar('workspace',default='demo')
 
 @app.middleware('http')
 async def workspace_scope(request: Request, call_next):
+    if PUBLIC_DEMO and request.method not in ('GET','HEAD','OPTIONS') and request.url.path not in ('/api/ask','/api/explain','/api/tests','/api/what-if'):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'detail':'Public demo is read-only. Import and rule editing are available in the local prototype.'},status_code=403)
     workspace = request.headers.get('X-GraphLens-Workspace','demo')
     if workspace != 'demo' and not re.fullmatch(r'[a-f0-9]{32}',workspace):
         from fastapi.responses import JSONResponse
